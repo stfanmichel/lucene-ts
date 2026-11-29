@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerates test/golden/util.json, util-small.json, util-refs.json, util-sorters.json, store-data.json, store-io.json, store-dir.json, store-more.json and store-fs.json from the ORIGINAL Lucene 5.2.1 Java classes.
+# Regenerates test/golden/util.json, util-small.json, util-refs.json, util-sorters.json, store-data.json, store-io.json, store-dir.json, store-more.json store-fs.json, indexmeta.json, codecutil.json, fst.json, pagedbytes.json, blockpacked.json, version.json, segments.json and segments-corrupt.json from the ORIGINAL Lucene 5.2.1 Java classes.
 #
 # Usage: tools/golden/generate.sh [path/to/lucene-5.2.1] [scratch dir]
 #
@@ -116,3 +116,23 @@ echo "wrote $ROOT/test/golden/indexmeta.json"
 # CodecUtil (headers, index headers, footers, checksums) and the index format exceptions, assertions on.
 java -ea:org.apache.lucene... -cp "$SCRATCH/classes" org.apache.lucene.codecs.GoldenCodecUtil > "$ROOT/test/golden/codecutil.json"
 echo "wrote $ROOT/test/golden/codecutil.json"
+
+# index.SegmentInfos & the Lucene50 metadata formats: indexes written by the original IndexWriter (gen), then what the
+# original readers see in them (dump) and how they fail on damaged files (corrupt). Needs the whole core compiled
+# (attribute classes are loaded by reflection) plus the few analysis-common packages StandardAnalyzer uses, and the SPI
+# files of core. Uses NIOFSDirectory (MMapDirectory's unmap hack does not work on recent JDKs).
+CORE="$LUCENE/core/src"
+ACOMMON="$LUCENE/analysis/common/src/java/org/apache/lucene/analysis"
+mkdir -p "$SCRATCH/full"
+find "$CORE/java" "$ACOMMON/standard" "$ACOMMON/util" "$ACOMMON/core" "$ACOMMON/miscellaneous" -name '*.java' > "$SCRATCH/full/files.txt"
+javac --release 8 -nowarn -d "$SCRATCH/full" -sourcepath "$CORE/java:$LUCENE/analysis/common/src/java" @"$SCRATCH/full/files.txt" "$HERE/org/apache/lucene/index/GoldenSegments.java"
+CP="$SCRATCH/full:$CORE/resources"
+IDX="$ROOT/test/fixtures/indexes"
+# (the index.5.* / dvupdates.5.0.0 / moreterms.5.0.0 directories are unzipped from backward-codecs/src/test/org/apache/lucene/index/*.zip)
+rm -rf "$IDX"/gen-*
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSegments gen "$IDX"
+find "$IDX" -name write.lock -delete
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSegments dump "$IDX"/* > "$ROOT/test/golden/segments.json"
+echo "wrote $ROOT/test/golden/segments.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSegments corrupt "$IDX"/gen-cfs "$IDX"/gen-nocfs-deletes "$IDX"/gen-dvupdates "$IDX"/gen-empty "$IDX"/index.5.0.0-cfs "$IDX"/index.5.1.0-nocfs > "$ROOT/test/golden/segments-corrupt.json"
+echo "wrote $ROOT/test/golden/segments-corrupt.json"

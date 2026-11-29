@@ -209,6 +209,20 @@ globales de la machine (pas d'accès réseau pour `npm install`). Un `npm instal
   unique `DirectReaderN` (switch sur `bitsPerValue`) à la place des classes anonymes Java.
 - Les lectures hors bornes ne lèvent pas `ArrayIndexOutOfBoundsException` (tableaux typés) : les tests ne les couvrent pas.
 
+### Codecs et métadonnées d'index (`codecs`, `index.Segment*`)
+
+- Le SPI Java (`ServiceLoader`, `NamedSPILoader(ClassLoader)`, `reloadCodecs`) est remplacé par un registre explicite :
+  `Codec.register(...)` / `PostingsFormat.register(...)` ; `import "codecs/DefaultCodecs.js"` (fait par `src/index.ts` et par
+  `SegmentInfos`) enregistre `Lucene50`. `Codec.forName` garde le message Java.
+- Surcharges renommées : `LiveDocsFormat.newLiveDocs(Bits)` → `newLiveDocsFrom`. `SegmentInfo.toString`/`SegmentCommitInfo.toString`
+  gardent leurs trois surcharges. Générations (`delGen`, `fieldInfosGen`, `dvGen`, `SegmentInfos.generation/version`) en `number`.
+- `SegmentInfos.FindSegmentsFile` est une classe de premier niveau (`FindSegmentsFile`) ; `run(commit)` accepte tout objet avec
+  `getDirectory()` / `getSegmentsFileName()` (IndexCommit n'est pas encore porté). `applyMergeChanges` (MergePolicy) n'est pas porté.
+- try-with-resources → try/finally (une erreur de `close()` remplace celle du corps au lieu d'être supprimée).
+- `Lucene50CompoundReader.listAll()` renvoie les fichiers dans l'ordre du `.cfe` (Java : ordre du HashMap).
+- Les formats `StoredFields`/`TermVectors`/`Norms`/`Postings`/`DocValues` ne sont que des types vides (+ registre) tant que les
+  jalons M2–M4 ne les ont pas portés ; `Lucene50Codec` lève `UnsupportedOperationException` pour ceux-là.
+
 ## Vérification
 
 - Tests unitaires : `test/util-*.test.ts`.

@@ -27,6 +27,15 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
 | M6 | Index 4.x | codecs `lucene40`, `41`, `42`, `45`, `46`, `49`, `410` (backward-codecs), `SegmentInfos` anciens formats | mêmes dumps que M1–M5 sur les zips 4.x |
 | M7 | Texte libre | `analysis` (Analyzer, TokenStream, attributs) pour construire des requêtes à partir de texte ; éventuellement un QueryParser minimal (le vrai est dans un module hors cœur) | à décider |
 
+## État
+- M0 : fait pour ce que M1–M2 demandent (Version, util.packed, PagedBytes, util.fst en lecture). Restent, à la demande de M3/M5 :
+  util.automaton, AttributeSource, autres Outputs, IntsRefFSTEnum/Util, PackedLongValues/GrowableWriter/PagedMutable.
+- M1 : fait pour les index 5.x (zips 5.0.0→5.2.0 + index écrits par Java 5.2.1) : SegmentInfos, SegmentInfo, SegmentCommitInfo,
+  FieldInfo(s), registre de codecs, Lucene50 SegmentInfo/FieldInfos/Compound/LiveDocs ; comparés au Java (dump + 762 cas de
+  fichiers corrompus/tronqués). `Lucene50Codec` est partiel : stored fields, postings, doc values, normes et vecteurs lèvent
+  UnsupportedOperationException jusqu'à M2–M4. Les index 4.x (segments_N 4.0→4.10) se lisent dès que les codecs M6 existent.
+- Suite : M2 (documents stockés).
+
 ## Hors périmètre pour l'instant
 Écriture d'index (IndexWriter, DocumentsWriter, merges, codecs en écriture), NRT, snapshots, `CheckIndex`, `IndexUpgrader`,
 Lucene 3.x (non lisible par 5.2.1), modules (facet, grouping, highlighter, queryparser…).
