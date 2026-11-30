@@ -220,8 +220,20 @@ globales de la machine (pas d'accès réseau pour `npm install`). Un `npm instal
   `getDirectory()` / `getSegmentsFileName()` (IndexCommit n'est pas encore porté). `applyMergeChanges` (MergePolicy) n'est pas porté.
 - try-with-resources → try/finally (une erreur de `close()` remplace celle du corps au lieu d'être supprimée).
 - `Lucene50CompoundReader.listAll()` renvoie les fichiers dans l'ordre du `.cfe` (Java : ordre du HashMap).
-- Les formats `StoredFields`/`TermVectors`/`Norms`/`Postings`/`DocValues` ne sont que des types vides (+ registre) tant que les
-  jalons M2–M4 ne les ont pas portés ; `Lucene50Codec` lève `UnsupportedOperationException` pour ceux-là.
+- Les formats `TermVectors`/`Norms`/`Postings`/`DocValues` ne sont que des types vides (+ registre) tant que les
+  jalons M3–M4 ne les ont pas portés ; `Lucene50Codec` lève `UnsupportedOperationException` pour ceux-là.
+
+## Documents stockés (M2, lecture seule)
+
+- Écriture non portée : `StoredFieldsWriter`, `CompressingStoredFieldsWriter` (seulement ses constantes), compresseurs LZ4/DEFLATE
+  (`CompressionMode.newCompressor()` lève `UnsupportedOperationException`), `CompressingStoredFieldsIndexWriter`.
+- DEFLATE : `java.util.zip.Inflater` → `node:zlib.inflateRawSync`. Les erreurs sont remappées sur celles de Java (`CorruptIndexException`
+  « Invalid decoder state: needsInput=… », `IOException("java.util.zip.DataFormatException: …")`) ; le texte du message zlib peut différer.
+- Les `Number` boxés de Java (`Integer`, `Long`, `Float`, …) sont modélisés par `util/JavaNumber.ts` (`JInteger`, `JLongBox`, `JFloatBox`…) :
+  `Field.numericValue()` les renvoie, `Field.stringValue()` s'affiche comme en Java (`Float.toString`). Constructeurs numériques de
+  `StoredField` → `new StoredField(name, JavaNumber)` ou `StoredField.ofInt/ofLong/ofFloat/ofDouble`.
+- `Field` : la partie Reader/TokenStream (analyse) n'est pas portée avant M7 ; `Field.tokenStream` lève `UnsupportedOperationException`.
+- `StoredFieldVisitor.stringField/binaryField` reçoivent un `Uint8Array` ; `longField` un `bigint`.
 
 ## Vérification
 

@@ -23,7 +23,7 @@
 //    exception can differ from Java's (e.g. zlib's DataFormatException message is wrapped in an IOException like in
 //    Java, but "needsInput"/"needsDict" states are derived from what node reports).
 
-import { inflateRawSync } from "node:zlib";
+import { constants, inflateRawSync } from "node:zlib";
 import { IOException, UnsupportedOperationException } from "../../errors.js";
 import { CorruptIndexException } from "../../index/CorruptIndexException.js";
 import type { DataInput } from "../../store/DataInput.js";
@@ -122,8 +122,18 @@ class DeflateDecompressor extends Decompressor {
     } catch (e) {
       const code = (e as { code?: string }).code;
       if (code === "Z_BUF_ERROR") {
-        // truncated stream: Java's Inflater returns what it could decode, finished() is false and needsInput() true
-        throw new CorruptIndexException("Invalid decoder state: needsInput=true, needsDict=false", input);
+        // truncated stream: Java's Inflater returns what it could decode, finished() is false. needsInput() is true
+        // unless the output buffer (originalLength bytes) was filled first, which leaves input unconsumed.
+        let decoded = 0;
+        try {
+          decoded = inflateRawSync(this.compressed.subarray(0, paddedLength), {
+            finishFlush: constants.Z_SYNC_FLUSH,
+            maxOutputLength: Math.max(originalLength + 1, 1),
+          }).length;
+        } catch {
+          decoded = originalLength; // more than originalLength bytes: the buffer was full
+        }
+        throw new CorruptIndexException("Invalid decoder state: needsInput=" + (decoded < originalLength) + ", needsDict=false", input);
       }
       if (code === "ERR_BUFFER_TOO_LARGE") {
         // more data than originalLength: Java's inflate stops at originalLength, finished() is false

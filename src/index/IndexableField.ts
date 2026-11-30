@@ -21,6 +21,7 @@
 // readerValue() and tokenStream() are typed with `unknown`.
 
 import type { BytesRef } from "../util/BytesRef.js";
+import type { JavaNumber } from "../util/JavaNumber.js";
 import type { IndexableFieldType } from "./IndexableFieldType.js";
 
 /**
@@ -46,8 +47,8 @@ export interface IndexableField {
   /** Non-null if this field has a Reader value (java.io.Reader: not ported yet) */
   readerValue(): unknown | null;
 
-  /** Non-null if this field has a numeric value. A Java Long is a bigint; Integer, Float and Double are numbers. */
-  numericValue(): number | bigint | null;
+  /** Non-null if this field has a numeric value (a boxed java.lang.Number, see util/JavaNumber.ts). */
+  numericValue(): JavaNumber | null;
 
   /** Creates the TokenStream used for indexing this field (analysis is not ported yet: M7). */
   tokenStream(analyzer: unknown, reuse: unknown): unknown;

@@ -32,9 +32,12 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
   util.automaton, AttributeSource, autres Outputs, IntsRefFSTEnum/Util, PackedLongValues/GrowableWriter/PagedMutable.
 - M1 : fait pour les index 5.x (zips 5.0.0→5.2.0 + index écrits par Java 5.2.1) : SegmentInfos, SegmentInfo, SegmentCommitInfo,
   FieldInfo(s), registre de codecs, Lucene50 SegmentInfo/FieldInfos/Compound/LiveDocs ; comparés au Java (dump + 762 cas de
-  fichiers corrompus/tronqués). `Lucene50Codec` est partiel : stored fields, postings, doc values, normes et vecteurs lèvent
-  UnsupportedOperationException jusqu'à M2–M4. Les index 4.x (segments_N 4.0→4.10) se lisent dès que les codecs M6 existent.
-- Suite : M2 (documents stockés).
+  fichiers corrompus/tronqués). `Lucene50Codec` est partiel : postings, doc values, normes et vecteurs lèvent
+  UnsupportedOperationException jusqu'à M3–M4.
+- M2 : fait (lecture seule) : package `document`, `codecs.compressing` (LZ4, DEFLATE via `node:zlib`, lecteur + index de stored fields),
+  `Lucene50StoredFieldsFormat` (BEST_SPEED / BEST_COMPRESSION). Comparé au Java sur 18 index (dump de tous les documents, sous-ensemble
+  de champs, visiteur NO/STOP, merge instance, clone, ramBytesUsed) + 339 cas de fichiers .fdt/.fdx/.cfs corrompus/tronqués. Les index 4.x (segments_N 4.0→4.10) se lisent dès que les codecs M6 existent.
+- Suite : M3 (termes et postings : BlockTree, FST, Lucene50PostingsReader, SegmentReader/DirectoryReader).
 
 ## Hors périmètre pour l'instant
 Écriture d'index (IndexWriter, DocumentsWriter, merges, codecs en écriture), NRT, snapshots, `CheckIndex`, `IndexUpgrader`,

@@ -207,6 +207,59 @@ public class GoldenSegments {
     return c;
   }
 
+
+  static String longText(java.util.Random r, int len) {
+    StringBuilder sb = new StringBuilder();
+    String[] words = {"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu"};
+    while (sb.length() < len) sb.append(words[r.nextInt(words.length)]).append(r.nextInt(5) == 0 ? ". " : " ");
+    return sb.substring(0, len);
+  }
+
+  /** Documents exercising every stored-field type, big values (multi-chunk and sliced documents), empty documents. */
+  static Document storedDoc(java.util.Random r, int i) {
+    Document d = new Document();
+    if (i % 11 == 5) return d; // empty document (nothing stored)
+    int len = i % 10 == 0 ? 20000 + r.nextInt(3000) : (i % 37 == 0 ? 70000 : r.nextInt(200));
+    d.add(new StoredField("s", longText(r, len)));
+    if (i % 17 == 0) d.add(new StoredField("s", "caf\u00e9 \u65e5\u672c\u8a9e \uD83D\uDE00 end"));
+    byte[] b = new byte[(i * 13) % 300 + (i % 41 == 0 ? 70000 : 0)];
+    r.nextBytes(b);
+    d.add(new StoredField("b", b));
+    int[] ints = {i, -i, Integer.MAX_VALUE, Integer.MIN_VALUE, 0, 1, -1, 123456789};
+    d.add(new StoredField("int", ints[i % ints.length]));
+    long[] longs = {i * 1000L, i * 3600000L, i * 86400000L, r.nextLong(), Long.MIN_VALUE, Long.MAX_VALUE, 0L, 1L, -1L, 1416000000000L + i * 1000L, 1416000000000L + i * 3600000L, -i * 86400000L, 31L, 32L, 33L};
+    d.add(new StoredField("long", longs[i % longs.length]));
+    float[] floats = {0f, 1.5f, -2.5f, 3f, 100f, 125f, 126f, 127f, 128f, -1f, Float.MAX_VALUE, Float.MIN_VALUE, 1 / 3f, -0.0f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, r.nextFloat()};
+    d.add(new StoredField("float", floats[i % floats.length]));
+    double[] doubles = {0d, 1.5d, -2.5d, 3d, 100d, 124d, 125d, 126d, 127d, -1d, Double.MAX_VALUE, Double.MIN_VALUE, 1 / 3.0, -0.0d, Double.NaN, 0.1f, 1e10, r.nextDouble(), (double) (1 / 3f), 2.5f};
+    d.add(new StoredField("double", doubles[i % doubles.length]));
+    if (i % 3 == 0) {
+      d.add(new StoredField("int", i * 3));
+      d.add(new StoredField("int", 7));
+    }
+    if (i % 4 == 0) {
+      FieldType ft = new FieldType(TextField.TYPE_STORED);
+      ft.setStoreTermVectors(true);
+      ft.setOmitNorms(true);
+      d.add(new Field("tv", "stored vector text " + i, ft));
+      d.add(new StringField("id", "doc" + i, Field.Store.YES));
+    }
+    return d;
+  }
+
+  static void genStored(String out, String name, org.apache.lucene.codecs.lucene50.Lucene50StoredFieldsFormat.Mode mode) throws Exception {
+    IndexWriterConfig c = cfg(false, true);
+    c.setCodec(new org.apache.lucene.codecs.lucene50.Lucene50Codec(mode));
+    java.util.Random r = new java.util.Random(12345);
+    try (Directory dir = new NIOFSDirectory(Paths.get(out, name)); IndexWriter w = new IndexWriter(dir, c)) {
+      for (int i = 0; i < 260; i++) {
+        w.addDocument(storedDoc(r, i));
+        if (i == 99 || i == 100 || i == 200) w.commit();
+      }
+      w.commit();
+    }
+  }
+
   static void gen(String out) throws Exception {
     // 1: three segments, compound files, user data
     try (Directory dir = new NIOFSDirectory(Paths.get(out, "gen-cfs")); IndexWriter w = new IndexWriter(dir, cfg(true, true))) {
@@ -372,6 +425,11 @@ public class GoldenSegments {
   public static void main(String[] args) throws Exception {
     if (args[0].equals("corrupt")) {
       corrupt(args);
+      return;
+    }
+    if (args[0].equals("genstored")) {
+      genStored(args[1], "stored-fast", org.apache.lucene.codecs.lucene50.Lucene50StoredFieldsFormat.Mode.BEST_SPEED);
+      genStored(args[1], "stored-high", org.apache.lucene.codecs.lucene50.Lucene50StoredFieldsFormat.Mode.BEST_COMPRESSION);
       return;
     }
     if (args[0].equals("gen")) {
