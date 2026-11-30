@@ -15,13 +15,21 @@
  * limitations under the License.
  */
 
-// Port of org.apache.lucene.codecs.StoredFieldsFormat (Lucene 5.2.1) -- PARTIAL.
+// Port of org.apache.lucene.codecs.StoredFieldsFormat (Lucene 5.2.1) -- READ SIDE.
 //
-// Only the type exists so far (Codec refers to it). The reader/writer factory methods are added with milestone M2
-// of ROADMAP-LECTURE.md, when the classes they return are ported.
+// fieldsWriter(Directory, SegmentInfo, IOContext) belongs to the write path (StoredFieldsWriter) and is not ported yet.
 
-/** Controls the format of stored fields. */
+import type { FieldInfos } from "../index/FieldInfos.js";
+import type { SegmentInfo } from "../index/SegmentInfo.js";
+import type { Directory } from "../store/Directory.js";
+import type { IOContext } from "../store/IOContext.js";
+import type { StoredFieldsReader } from "./StoredFieldsReader.js";
+
+/** Controls the format of stored fields */
 export abstract class StoredFieldsFormat {
   /** Sole constructor. (For invocation by subclass constructors, typically implicit.) */
   protected constructor() {}
+
+  /** Returns a {@link StoredFieldsReader} to load stored fields. */
+  abstract fieldsReader(directory: Directory, si: SegmentInfo, fn: FieldInfos, context: IOContext): StoredFieldsReader;
 }

@@ -18,8 +18,8 @@
 // Port of org.apache.lucene.codecs.lucene50.Lucene50Codec (Lucene 5.2.1) -- PARTIAL.
 //
 // The segment-level metadata formats (segment info, field infos, compound files, live docs) are real. The
-// postings, doc values, stored fields, term vectors and norms formats are not ported yet and throw
-// UnsupportedOperationException: they arrive with milestones M2-M4 of ROADMAP-LECTURE.md, at which point this class
+// postings, doc values, term vectors and norms formats are not ported yet and throw
+// UnsupportedOperationException: they arrive with milestones M3-M4 of ROADMAP-LECTURE.md, at which point this class
 // gets its Java shape (per-field formats, Mode constructor) back.
 
 import { UnsupportedOperationException } from "../../errors.js";
@@ -37,6 +37,7 @@ import { Lucene50CompoundFormat } from "./Lucene50CompoundFormat.js";
 import { Lucene50FieldInfosFormat } from "./Lucene50FieldInfosFormat.js";
 import { Lucene50LiveDocsFormat } from "./Lucene50LiveDocsFormat.js";
 import { Lucene50SegmentInfoFormat } from "./Lucene50SegmentInfoFormat.js";
+import { Lucene50StoredFieldsFormat } from "./Lucene50StoredFieldsFormat.js";
 
 /** Implements the Lucene 5.0 index format, with configurable per-field postings and docvalues formats. */
 export class Lucene50Codec extends Codec {
@@ -44,6 +45,7 @@ export class Lucene50Codec extends Codec {
   private readonly segmentInfosFormat_: SegmentInfoFormat = new Lucene50SegmentInfoFormat();
   private readonly liveDocsFormat_: LiveDocsFormat = new Lucene50LiveDocsFormat();
   private readonly compoundFormat_: CompoundFormat = new Lucene50CompoundFormat();
+  private readonly storedFieldsFormat_: StoredFieldsFormat = new Lucene50StoredFieldsFormat();
 
   /** Instantiates a new codec. */
   constructor() {
@@ -51,7 +53,7 @@ export class Lucene50Codec extends Codec {
   }
 
   storedFieldsFormat(): StoredFieldsFormat {
-    throw new UnsupportedOperationException("Lucene50 stored fields format is not ported yet (milestone M2)");
+    return this.storedFieldsFormat_;
   }
 
   termVectorsFormat(): TermVectorsFormat {
