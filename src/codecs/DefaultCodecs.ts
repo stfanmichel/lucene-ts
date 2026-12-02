@@ -19,6 +19,9 @@
 // Importing this module registers them; Codec.forName("Lucene50") needs it.
 
 import { Codec } from "./Codec.js";
+import { PostingsFormat } from "./PostingsFormat.js";
 import { Lucene50Codec } from "./lucene50/Lucene50Codec.js";
+import { Lucene50PostingsFormat } from "./lucene50/Lucene50PostingsFormat.js";
 
 Codec.register(new Lucene50Codec());
+PostingsFormat.register(new Lucene50PostingsFormat());

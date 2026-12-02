@@ -17,11 +17,12 @@
 
 // Port of org.apache.lucene.codecs.PostingsFormat (Lucene 5.2.1) -- PARTIAL.
 //
-// The name registry is complete; fieldsProducer (and the write-side fieldsConsumer) are added with milestone M3 of
-// ROADMAP-LECTURE.md, when SegmentReadState and the producers they return are ported.
+// The name registry and fieldsProducer are real; the write-side fieldsConsumer is not ported (read-first).
 // Deviation: SPI discovery is replaced by explicit registration (see codecs/DefaultCodecs.ts).
 
 import { IllegalStateException } from "../errors.js";
+import type { SegmentReadState } from "../index/SegmentReadState.js";
+import type { FieldsProducer } from "./FieldsProducer.js";
 import { NamedSPILoader, type NamedSPI } from "../util/NamedSPILoader.js";
 
 const LOADER: NamedSPILoader<PostingsFormat> = new NamedSPILoader<PostingsFormat>("org.apache.lucene.codecs.PostingsFormat");
@@ -40,6 +41,9 @@ export abstract class PostingsFormat implements NamedSPI {
   getName(): string {
     return this.name;
   }
+
+  /** Reads a segment. NOTE: by the time this call returns, it must hold open any files it will need to use; else, those files may be deleted. */
+  abstract fieldsProducer(state: SegmentReadState): FieldsProducer;
 
   toString(): string {
     return "PostingsFormat(name=" + this.name + ")";

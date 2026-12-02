@@ -17,10 +17,10 @@
 
 // Port of org.apache.lucene.codecs.lucene50.Lucene50Codec (Lucene 5.2.1) -- PARTIAL.
 //
-// The segment-level metadata formats (segment info, field infos, compound files, live docs) are real. The
-// postings, doc values, term vectors and norms formats are not ported yet and throw
-// UnsupportedOperationException: they arrive with milestones M3-M4 of ROADMAP-LECTURE.md, at which point this class
-// gets its Java shape (per-field formats, Mode constructor) back.
+// The segment-level metadata formats (segment info, field infos, compound files, live docs), stored fields and
+// postings (per-field, Lucene50PostingsFormat) are real. The doc values, term vectors and norms formats are not ported
+// yet and throw UnsupportedOperationException: they arrive with milestone M4 of ROADMAP-LECTURE.md, at which point this
+// class gets its Java shape (Mode constructor, per-field docvalues) back.
 
 import { UnsupportedOperationException } from "../../errors.js";
 import { Codec } from "../Codec.js";
@@ -29,7 +29,8 @@ import type { DocValuesFormat } from "../DocValuesFormat.js";
 import type { FieldInfosFormat } from "../FieldInfosFormat.js";
 import type { LiveDocsFormat } from "../LiveDocsFormat.js";
 import type { NormsFormat } from "../NormsFormat.js";
-import type { PostingsFormat } from "../PostingsFormat.js";
+import { PostingsFormat } from "../PostingsFormat.js";
+import { PerFieldPostingsFormat } from "../perfield/PerFieldPostingsFormat.js";
 import type { SegmentInfoFormat } from "../SegmentInfoFormat.js";
 import type { StoredFieldsFormat } from "../StoredFieldsFormat.js";
 import type { TermVectorsFormat } from "../TermVectorsFormat.js";
@@ -47,9 +48,31 @@ export class Lucene50Codec extends Codec {
   private readonly compoundFormat_: CompoundFormat = new Lucene50CompoundFormat();
   private readonly storedFieldsFormat_: StoredFieldsFormat = new Lucene50StoredFieldsFormat();
 
+  private readonly postingsFormat_: PostingsFormat;
+  private defaultFormat_: PostingsFormat | null = null;
+
   /** Instantiates a new codec. */
   constructor() {
     super("Lucene50");
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const codec = this;
+    this.postingsFormat_ = new (class extends PerFieldPostingsFormat {
+      constructor() {
+        super();
+      }
+      getPostingsFormatForField(field: string): PostingsFormat {
+        return codec.getPostingsFormatForField(field);
+      }
+    })();
+  }
+
+  /**
+   * Returns the postings format that should be used for writing new segments of <code>field</code>. The default
+   * implementation always returns "Lucene50". (Resolved lazily: formats are registered by DefaultCodecs.)
+   */
+  getPostingsFormatForField(_field: string): PostingsFormat {
+    if (this.defaultFormat_ === null) this.defaultFormat_ = PostingsFormat.forName("Lucene50");
+    return this.defaultFormat_;
   }
 
   storedFieldsFormat(): StoredFieldsFormat {
@@ -61,7 +84,7 @@ export class Lucene50Codec extends Codec {
   }
 
   postingsFormat(): PostingsFormat {
-    throw new UnsupportedOperationException("Lucene50 postings format is not ported yet (milestone M3)");
+    return this.postingsFormat_;
   }
 
   fieldInfosFormat(): FieldInfosFormat {
