@@ -128,7 +128,7 @@ class PerFieldFieldsReader extends FieldsProducer {
       success = true;
     } finally {
       if (!success) {
-        IOUtils.closeWhileHandlingException(...this.formats.values());
+        IOUtils.closeWhileHandlingException([...this.formats.values()]);
       }
     }
 
@@ -150,7 +150,7 @@ class PerFieldFieldsReader extends FieldsProducer {
   }
 
   close(): void {
-    IOUtils.close(...this.formats.values());
+    IOUtils.close([...this.formats.values()]);
   }
 
   ramBytesUsed(): number {

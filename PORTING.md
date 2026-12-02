@@ -235,6 +235,20 @@ globales de la machine (pas d'accès réseau pour `npm install`). Un `npm instal
 - `Field` : la partie Reader/TokenStream (analyse) n'est pas portée avant M7 ; `Field.tokenStream` lève `UnsupportedOperationException`.
 - `StoredFieldVisitor.stringField/binaryField` reçoivent un `Uint8Array` ; `longField` un `bigint`.
 
+## Termes et postings (M3, lecture seule)
+
+- Non porté : écriture (`fieldsConsumer`, `BlockTreeTermsWriter`, `Lucene50PostingsWriter`, `FST Builder`), `DocsEnum`/`DocsAndPositionsEnum`
+  dépréciés, `Terms.intersect` / `IntersectTermsEnum` / `CompiledAutomaton` (lèvent `UnsupportedOperationException` tant que `util.automaton`
+  n'est pas porté, M5), `TermContext` (M5).
+- `TermsEnum.seekExact` fusionne les surcharges `(BytesRef)` / `(ord)` / `(BytesRef, TermState)` ; `TermsEnum.postings(liveDocs, reuse, flags?)`
+  (flags par défaut `FREQS`). `TermsEnum.SeekStatus` est l'enum numérique `TermsEnumSeekStatus` (ordre Java : END, FOUND, NOT_FOUND).
+- `SegmentTermsEnum` : le champ Java `term` est renommé `termB` (conflit avec la méthode `term()`).
+- `AttributeSource` : version minimale indexée par classe jusqu'à M7.
+- `IOUtils.close(x)` avec un seul argument itérable le traite comme une collection : `FieldsProducer` est itérable (`Fields`), donc pour une
+  collection de producers passer un tableau (`IOUtils.close([...map.values()])`).
+- `ramBytesUsed` : constantes de taille d'objet mesurées sur une JVM HotSpot par défaut (FieldReader 88 + 3×BytesRef 24, Lucene50PostingsReader
+  32, PerFieldPostingsFormat$FieldsReader 24, référence 4 octets) ; validées contre le Java dans `test/golden-postings.test.ts`.
+
 ## Vérification
 
 - Tests unitaires : `test/util-*.test.ts`.

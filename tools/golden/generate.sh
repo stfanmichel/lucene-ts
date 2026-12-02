@@ -147,3 +147,13 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenStoredFiel
 echo "wrote $ROOT/test/golden/storedfields.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenStoredFields corrupt "$IDX"/stored-fast "$IDX"/stored-high "$IDX"/index.5.2.0-cfs "$IDX"/index.5.0.0-nocfs > "$ROOT/test/golden/storedfields-corrupt.json"
 echo "wrote $ROOT/test/golden/storedfields-corrupt.json"
+
+# postings (BlockTree terms + Lucene50 postings + PerField): two generated indexes (cfs / non-cfs, several segments,
+# every IndexOptions, payloads, floor blocks, skip lists, deletes) and what the original FieldsProducer returns for them.
+rm -rf "$IDX"/postings-*
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenPostings gen "$IDX"
+find "$IDX" -name write.lock -delete
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenPostings dump "$IDX"/postings-cfs "$IDX"/postings-nocfs > "$ROOT/test/golden/postings.json"
+echo "wrote $ROOT/test/golden/postings.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenPostings corrupt "$IDX"/postings-cfs "$IDX"/postings-nocfs > "$ROOT/test/golden/postings-corrupt.json"
+echo "wrote $ROOT/test/golden/postings-corrupt.json"

@@ -37,7 +37,13 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
 - M2 : fait (lecture seule) : package `document`, `codecs.compressing` (LZ4, DEFLATE via `node:zlib`, lecteur + index de stored fields),
   `Lucene50StoredFieldsFormat` (BEST_SPEED / BEST_COMPRESSION). Comparé au Java sur 18 index (dump de tous les documents, sous-ensemble
   de champs, visiteur NO/STOP, merge instance, clone, ramBytesUsed) + 339 cas de fichiers .fdt/.fdx/.cfs corrompus/tronqués. Les index 4.x (segments_N 4.0→4.10) se lisent dès que les codecs M6 existent.
-- Suite : M3 (termes et postings : BlockTree, FST, Lucene50PostingsReader, SegmentReader/DirectoryReader).
+- M3a/b/d (termes et postings, niveau `FieldsProducer`) : fait. `Terms`/`TermsEnum`/`PostingsEnum`, `BlockTreeTermsReader` + `FieldReader` +
+  `SegmentTermsEnum(Frame)` (blocs flottants, seekCeil/seekExact/termState), `Lucene50PostingsReader` (BlockDocsEnum, BlockPostingsEnum,
+  EverythingEnum), `Lucene50SkipReader`, `ForUtil`, `PerFieldPostingsFormat`. Comparé au Java (2 index générés : 3 + 2 segments, tous les
+  `IndexOptions`, payloads/offsets, blocs flottants, listes de sauts multi-niveaux, suppressions) : stats de champ, tous les termes, postings
+  pour les 6 combinaisons de flags (+ `liveDocs`, réutilisation d'enum), `advance` mêlé à `nextDoc`, ~1 700 seeks, `TermState`, `ramBytesUsed`,
+  + 180 cas de fichiers .tim/.tip/.doc/.pos/.pay/.cfs corrompus/tronqués. `Terms.intersect` (automates) reporté à M5.
+- Suite : M3c (`IndexReader`/`LeafReader`/`CodecReader`/`SegmentReader`/`DirectoryReader`/`MultiFields`/`MultiTermsEnum`), puis M4.
 
 ## Hors périmètre pour l'instant
 Écriture d'index (IndexWriter, DocumentsWriter, merges, codecs en écriture), NRT, snapshots, `CheckIndex`, `IndexUpgrader`,

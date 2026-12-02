@@ -70,7 +70,7 @@ public class GoldenPostings {
       double x = r.nextDouble();
       int id = (int) (6000 * x * x * x);
       t.text = termName(id);
-      t.posInc = first ? r.nextInt(3) : (r.nextInt(8) == 0 ? 2 + r.nextInt(3) : 1);
+      t.posInc = first ? 1 + r.nextInt(3) : (r.nextInt(8) == 0 ? 2 + r.nextInt(3) : 1);
       first = false;
       t.start = offset + r.nextInt(3);
       t.end = t.start + 1 + r.nextInt(9);
@@ -326,6 +326,7 @@ public class GoldenPostings {
           if (i % 2 == 0) { BytesRef nx = te.next(); res += " next=" + h(nx); }
         }
       }
+      if (System.getProperty("seeklog") != null) System.err.println(field + " " + res);
       seekCrc.add(res);
     }
     sb.append(",\"seeks\":\"").append(seekCrc.result()).append("\"");
@@ -387,7 +388,99 @@ public class GoldenPostings {
     return sb.append('}').toString();
   }
 
+  /** Opens the postings of every segment and reads every term and posting (check=false) or only checks integrity. */
+  static String touch(Directory dir, boolean check) {
+    try {
+      SegmentInfos sis = SegmentInfos.readLatestCommit(dir);
+      Crc acc = new Crc();
+      for (int s = 0; s < sis.size(); s++) {
+        SegmentInfo si = sis.info(s).info;
+        Directory segDir = si.getUseCompoundFile() ? si.getCodec().compoundFormat().getCompoundReader(dir, si, IOContext.READONCE) : dir;
+        try {
+          FieldInfos fis = si.getCodec().fieldInfosFormat().read(segDir, si, "", IOContext.READONCE);
+          try (FieldsProducer fp = si.getCodec().postingsFormat().fieldsProducer(new SegmentReadState(segDir, si, fis, IOContext.READ))) {
+            if (check) {
+              fp.checkIntegrity();
+            } else {
+              for (String field : fp) {
+                Terms terms = fp.terms(field);
+                acc.add(field + " " + terms.size() + " " + terms.getSumDocFreq() + " " + h(terms.getMin()) + " " + h(terms.getMax()));
+                TermsEnum te = terms.iterator();
+                PostingsEnum reuse = null;
+                BytesRef t;
+                while ((t = te.next()) != null) {
+                  reuse = te.postings(null, reuse, PostingsEnum.ALL);
+                  Crc c = new Crc();
+                  drain(reuse, PostingsEnum.ALL, c, terms.hasPositions(), Integer.MAX_VALUE);
+                  acc.add(h(t) + " " + te.docFreq() + " " + c.result());
+                }
+              }
+            }
+          }
+        } finally {
+          if (si.getUseCompoundFile()) segDir.close();
+        }
+      }
+      return "OK " + acc.result();
+    } catch (Throwable t) {
+      return "EX:" + t.getClass().getSimpleName() + ":" + GoldenSegments.stripResource(t.getMessage());
+    }
+  }
+
+  /** corrupt DIR... : flips bytes / truncates the postings files (.tim .tip .doc .pos .pay, or .cfs) and prints the outcomes. */
+  static void corrupt(String[] args) throws Exception {
+    Path tmp = java.nio.file.Files.createTempDirectory("goldencorrupt");
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    for (int a = 1; a < args.length; a++) {
+      Path src = Paths.get(args[a]);
+      List<String> names = new ArrayList<>();
+      try (java.nio.file.DirectoryStream<Path> ds = java.nio.file.Files.newDirectoryStream(src)) {
+        for (Path p : ds) names.add(p.getFileName().toString());
+      }
+      java.util.Collections.sort(names);
+      for (String n : names) {
+        if (!(n.endsWith(".tim") || n.endsWith(".tip") || n.endsWith(".doc") || n.endsWith(".pos") || n.endsWith(".pay") || n.endsWith(".cfs"))) continue;
+        if (!n.startsWith("_0")) continue; // keep the number of cases reasonable
+        long len = src.resolve(n).toFile().length();
+        List<String> muts = new ArrayList<>();
+        for (long off : new long[] {0, 3, 4, 8, 13, 20, 24, 30, 33, 40, 60, 100, 300, len / 5, len / 3, len / 2, 2 * len / 3, len - 40, len - 17, len - 9, len - 1}) {
+          if (off >= 0 && off < len) muts.add("x" + off);
+        }
+        for (long cut : new long[] {len - 1, len - 16, len - 17, len - 100, len / 2, 100, 40, 20, 0}) if (cut >= 0 && cut < len) muts.add("t" + cut);
+        for (String m : new java.util.LinkedHashSet<>(muts)) {
+          Path d = tmp.resolve("w");
+          if (java.nio.file.Files.exists(d)) {
+            try (java.nio.file.DirectoryStream<Path> ds = java.nio.file.Files.newDirectoryStream(d)) {
+              for (Path p : ds) java.nio.file.Files.delete(p);
+            }
+          }
+          GoldenSegments.copyDir(src, d);
+          Path f = d.resolve(n);
+          byte[] data = java.nio.file.Files.readAllBytes(f);
+          int v = Integer.parseInt(m.substring(1));
+          if (m.charAt(0) == 'x') data[v] ^= 0x55;
+          else data = java.util.Arrays.copyOf(data, v);
+          java.nio.file.Files.write(f, data);
+          String read, check;
+          try (Directory dir = new NIOFSDirectory(d)) {
+            read = touch(dir, false);
+            check = touch(dir, true);
+          }
+          if (!first) sb.append(',');
+          first = false;
+          sb.append(GoldenSegments.js(src.getFileName() + "/" + n + "/" + m)).append(':').append(GoldenSegments.js(read + " || " + check));
+        }
+      }
+    }
+    System.out.println(sb.append('}'));
+  }
+
   public static void main(String[] args) throws Exception {
+    if (args[0].equals("corrupt")) {
+      corrupt(args);
+      return;
+    }
     if (args[0].equals("gen")) {
       genOne(args[1], "postings-cfs", 2600, true, new int[] {999, 1999});
       genOne(args[1], "postings-nocfs", 400, false, new int[] {149});
