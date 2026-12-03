@@ -17,11 +17,12 @@
 
 // Port of org.apache.lucene.codecs.DocValuesFormat (Lucene 5.2.1) -- PARTIAL.
 //
-// The name registry is complete; fieldsProducer (and the write-side fieldsConsumer) are added with milestone M4 of
-// ROADMAP-LECTURE.md, when SegmentReadState and the producers they return are ported.
+// The name registry and fieldsProducer are ported; the write-side fieldsConsumer is not. Concrete formats arrive with M4.
 // Deviation: SPI discovery is replaced by explicit registration (see codecs/DefaultCodecs.ts).
 
 import { IllegalStateException } from "../errors.js";
+import type { SegmentReadState } from "../index/SegmentReadState.js";
+import type { DocValuesProducer } from "./DocValuesProducer.js";
 import { NamedSPILoader, type NamedSPI } from "../util/NamedSPILoader.js";
 
 const LOADER: NamedSPILoader<DocValuesFormat> = new NamedSPILoader<DocValuesFormat>("org.apache.lucene.codecs.DocValuesFormat");
@@ -35,6 +36,9 @@ export abstract class DocValuesFormat implements NamedSPI {
     NamedSPILoader.checkServiceName(name);
     this.name = name;
   }
+
+  /** Returns a {@link DocValuesProducer} to read docvalues from the index. NOTE: by the time this call returns, it must hold open any files it will need to use; else, those files may be deleted. */
+  abstract fieldsProducer(state: SegmentReadState): DocValuesProducer;
 
   /** Returns this format's name. */
   getName(): string {

@@ -17,11 +17,16 @@
 
 // Port of org.apache.lucene.codecs.NormsFormat (Lucene 5.2.1) -- PARTIAL.
 //
-// Only the type exists so far (Codec refers to it). The reader/writer factory methods are added with milestone M4
-// of ROADMAP-LECTURE.md, when the classes they return are ported.
+// Read side only (normsProducer). The write side (normsConsumer) is not ported; concrete formats arrive with M4.
+
+import type { SegmentReadState } from "../index/SegmentReadState.js";
+import type { NormsProducer } from "./NormsProducer.js";
 
 /** Encodes/decodes per-document score normalization values. */
 export abstract class NormsFormat {
   /** Sole constructor. (For invocation by subclass constructors, typically implicit.) */
   protected constructor() {}
+
+  /** Returns a {@link NormsProducer} to read norms from the index. NOTE: by the time this call returns, it must hold open any files it will need to use; else, those files may be deleted. */
+  abstract normsProducer(state: SegmentReadState): NormsProducer;
 }

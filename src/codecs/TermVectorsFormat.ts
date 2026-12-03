@@ -17,11 +17,19 @@
 
 // Port of org.apache.lucene.codecs.TermVectorsFormat (Lucene 5.2.1) -- PARTIAL.
 //
-// Only the type exists so far (Codec refers to it). The reader/writer factory methods are added with milestone M4
-// of ROADMAP-LECTURE.md, when the classes they return are ported.
+// Read side only (vectorsReader). The write side (vectorsWriter) is not ported; concrete formats arrive with M4.
+
+import type { FieldInfos } from "../index/FieldInfos.js";
+import type { SegmentInfo } from "../index/SegmentInfo.js";
+import type { Directory } from "../store/Directory.js";
+import type { IOContext } from "../store/IOContext.js";
+import type { TermVectorsReader } from "./TermVectorsReader.js";
 
 /** Controls the format of term vectors. */
 export abstract class TermVectorsFormat {
   /** Sole constructor. (For invocation by subclass constructors, typically implicit.) */
   protected constructor() {}
+
+  /** Returns a {@link TermVectorsReader} to read term vectors. */
+  abstract vectorsReader(directory: Directory, segmentInfo: SegmentInfo, fieldInfos: FieldInfos, context: IOContext): TermVectorsReader;
 }
