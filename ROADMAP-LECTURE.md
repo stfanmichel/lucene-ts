@@ -43,7 +43,14 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
   `IndexOptions`, payloads/offsets, blocs flottants, listes de sauts multi-niveaux, suppressions) : stats de champ, tous les termes, postings
   pour les 6 combinaisons de flags (+ `liveDocs`, réutilisation d'enum), `advance` mêlé à `nextDoc`, ~1 700 seeks, `TermState`, `ramBytesUsed`,
   + 180 cas de fichiers .tim/.tip/.doc/.pos/.pay/.cfs corrompus/tronqués. `Terms.intersect` (automates) reporté à M5.
-- Suite : M3c (`IndexReader`/`LeafReader`/`CodecReader`/`SegmentReader`/`DirectoryReader`/`MultiFields`/`MultiTermsEnum`), puis M4.
+- M3c (lecteurs d'index) : fait en lecture seule. `IndexReader`, `LeafReader`, `CompositeReader`, `BaseCompositeReader`, `CodecReader`,
+  `SegmentReader` (+ `SegmentCoreReaders`, `SegmentDocValues(Producer)`), `DirectoryReader`/`StandardDirectoryReader` (open, openIfChanged,
+  isCurrent, listCommits, `IndexCommit`), `MultiReader`, `MultiFields`/`MultiTerms`/`MultiTermsEnum`/`MultiPostingsEnum`/`MultiBits`/`BitsSlice`,
+  contextes (`LeafReaderContext`, `CompositeReaderContext`), `ReaderSlice`/`ReaderUtil`. Comparé au Java (postings-cfs/nocfs, gen-empty) :
+  toString, numDocs/maxDoc, feuilles, commits, stats par champ, vue fusionnée (termes, postings avec liveDocs `MultiBits` et enveloppe `BitsSlice`,
+  seeks, advance) et `MultiReader`. Les index avec normes / doc values / vecteurs (tous les index 5.x générés par Java sauf postings-*)
+  lèvent `UnsupportedOperationException` à l'ouverture tant que M4 n'est pas fait.
+- Suite : M4 (normes, doc values, vecteurs) — ce qui débloque l'ouverture de tous les index 5.x de test — puis M5.
 
 ## Hors périmètre pour l'instant
 Écriture d'index (IndexWriter, DocumentsWriter, merges, codecs en écriture), NRT, snapshots, `CheckIndex`, `IndexUpgrader`,

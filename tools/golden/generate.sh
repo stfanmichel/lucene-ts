@@ -157,3 +157,8 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenPostings d
 echo "wrote $ROOT/test/golden/postings.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenPostings corrupt "$IDX"/postings-cfs "$IDX"/postings-nocfs > "$ROOT/test/golden/postings-corrupt.json"
 echo "wrote $ROOT/test/golden/postings-corrupt.json"
+
+# index readers (DirectoryReader / SegmentReader / MultiReader / MultiFields...): only indexes without norms, doc values
+# or term vectors can be read by the TypeScript port until M4.
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenReader dump "$IDX"/postings-cfs "$IDX"/postings-nocfs "$IDX"/gen-empty > "$ROOT/test/golden/reader.json"
+echo "wrote $ROOT/test/golden/reader.json"

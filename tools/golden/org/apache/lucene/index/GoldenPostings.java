@@ -189,9 +189,12 @@ public class GoldenPostings {
       .append(",\"docCount\":").append(terms.getDocCount()).append(",\"hasFreqs\":").append(terms.hasFreqs()).append(",\"hasOffsets\":").append(terms.hasOffsets())
       .append(",\"hasPositions\":").append(terms.hasPositions()).append(",\"hasPayloads\":").append(terms.hasPayloads())
       .append(",\"min\":\"").append(h(terms.getMin())).append("\",\"max\":\"").append(h(terms.getMax())).append("\"");
-    sb.append(",\"ram\":").append(((org.apache.lucene.codecs.blocktree.FieldReader) terms).ramBytesUsed());
-    sb.append(",\"toString\":").append(GoldenSegments.js(terms.toString()));
-    sb.append(",\"stats\":").append(GoldenSegments.js(((org.apache.lucene.codecs.blocktree.FieldReader) terms).getStats().toString()));
+    boolean single = terms instanceof org.apache.lucene.codecs.blocktree.FieldReader;
+    if (single) {
+      sb.append(",\"ram\":").append(((org.apache.lucene.codecs.blocktree.FieldReader) terms).ramBytesUsed());
+      sb.append(",\"toString\":").append(GoldenSegments.js(terms.toString()));
+      sb.append(",\"stats\":").append(GoldenSegments.js(((org.apache.lucene.codecs.blocktree.FieldReader) terms).getStats().toString()));
+    }
 
     // enumerate every term
     TermsEnum te = terms.iterator();
@@ -199,6 +202,7 @@ public class GoldenPostings {
     Crc[] flagCrc = new Crc[FLAGS.length];
     for (int i = 0; i < flagCrc.length; i++) flagCrc[i] = new Crc();
     Crc liveCrc = new Crc();
+    Crc wrapCrc = new Crc();
     Crc advCrc = new Crc();
     List<String> samples = new ArrayList<>();
     List<BytesRef> all = new ArrayList<>();
@@ -225,6 +229,14 @@ public class GoldenPostings {
         drain(liveReuse, PostingsEnum.ALL, c, terms.hasPositions(), Integer.MAX_VALUE);
         liveCrc.add(h(t) + " " + c.result());
       }
+      if (live != null && !single) {
+        final Bits lv = live;
+        Bits wrapped = new Bits() { public boolean get(int i) { return lv.get(i); } public int length() { return lv.length(); } };
+        PostingsEnum we = te.postings(wrapped, null, PostingsEnum.ALL);
+        Crc c = new Crc();
+        drain(we, PostingsEnum.ALL, c, terms.hasPositions(), Integer.MAX_VALUE);
+        wrapCrc.add(h(t) + " " + c.result());
+      }
       // 2-arg style (default flags) too
       PostingsEnum def = te.postings(null, null);
       Crc c2 = new Crc();
@@ -236,6 +248,7 @@ public class GoldenPostings {
     sb.append(",\"flags\":{");
     for (int f = 0; f < FLAGS.length; f++) sb.append(f > 0 ? "," : "").append('"').append(FLAG_NAMES[f]).append("\":\"").append(flagCrc[f].result()).append('"');
     sb.append("},\"live\":\"").append(liveCrc.result()).append("\"");
+    if (!single) sb.append(",\"liveWrapped\":\"").append(wrapCrc.result()).append("\"");
     sb.append(",\"samples\":[");
     for (int i = 0; i < samples.size(); i++) sb.append(i > 0 ? "," : "").append(GoldenSegments.js(samples.get(i)));
     sb.append("]");
@@ -332,6 +345,7 @@ public class GoldenPostings {
     sb.append(",\"seeks\":\"").append(seekCrc.result()).append("\"");
 
     // term states
+    if (!single) return sb.append('}').toString();
     Crc tsCrc = new Crc();
     TermsEnum te2 = terms.iterator();
     for (int i = 0; i < all.size(); i += Math.max(1, all.size() / 150)) {

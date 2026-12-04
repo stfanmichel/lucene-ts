@@ -249,6 +249,19 @@ globales de la machine (pas d'accès réseau pour `npm install`). Un `npm instal
 - `ramBytesUsed` : constantes de taille d'objet mesurées sur une JVM HotSpot par défaut (FieldReader 88 + 3×BytesRef 24, Lucene50PostingsReader
   32, PerFieldPostingsFormat$FieldsReader 24, référence 4 octets) ; validées contre le Java dans `test/golden-postings.test.ts`.
 
+## Lecteurs d'index (M3c, lecture seule)
+
+- Non porté : lecteurs NRT / `IndexWriter` (`DirectoryReader.open(IndexWriter)`, `openIfChanged(..., writer, ...)`), `SlowCompositeReaderWrapper`,
+  `FilterLeafReader`, `ParallelLeafReader`, `MultiDocValues` (M4), `MultiFields.getMergedFieldInfos/getIndexedFields` (besoin de `FieldInfos.Builder`).
+- `IndexReader.document(docID, visitor)` et `document(docID[, fieldsToLoad])` sont fusionnées ; les sous-classes implémentent le hook
+  protégé `documentVisit(docID, visitor)` (équivalent de l'abstract `document(int, StoredFieldVisitor)` de Java).
+- `DirectoryReader.open(dir[, commit])` passe par une fabrique enregistrée par `StandardDirectoryReader` (évite un import circulaire) :
+  importer `src/index.ts` (ou `./index/StandardDirectoryReader.js`).
+- `CloseableThreadLocal` : un seul emplacement (runtime mono-thread) ; les clones de `StoredFieldsReader` sont donc créés une fois par segment.
+- `IndexReader` : pas de vérification « ne doit pas être étendu directement » ; les lecteurs parents sont des `WeakRef`.
+- Les générations (`getDocValuesGen`, `getFieldInfosGen`, `getDelGen`) sont des `number` ; `-1` = pas de génération.
+- Constantes `ramBytesUsed` mesurées : `SegmentDocValuesProducer` 24, `Long` 24.
+
 ## Vérification
 
 - Tests unitaires : `test/util-*.test.ts`.
