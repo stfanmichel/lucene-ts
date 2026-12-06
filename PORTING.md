@@ -260,7 +260,10 @@ globales de la machine (pas d'accès réseau pour `npm install`). Un `npm instal
 - `CloseableThreadLocal` : un seul emplacement (runtime mono-thread) ; les clones de `StoredFieldsReader` sont donc créés une fois par segment.
 - `IndexReader` : pas de vérification « ne doit pas être étendu directement » ; les lecteurs parents sont des `WeakRef`.
 - Les générations (`getDocValuesGen`, `getFieldInfosGen`, `getDelGen`) sont des `number` ; `-1` = pas de génération.
-- Constantes `ramBytesUsed` mesurées : `SegmentDocValuesProducer` 24, `Long` 24, `Lucene50NormsProducer` 40.
+- Constantes `ramBytesUsed` mesurées : `SegmentDocValuesProducer` 24, `Long` 24, `Lucene50NormsProducer` 40, `Lucene50DocValuesProducer` 72.
+- Doc values : `LongBinaryDocValues` n'existe pas (`BinaryDocValues.get(id)` couvre `get(long)`/`get(int)`) ; les surcharges Java `DocValues.singleton(SortedDocValues)` et
+  `singleton(NumericDocValues, Bits)` sont `singletonSorted` / `singleton` ; `unwrapSingleton` et `docsWithValue` fusionnent leurs surcharges par type ; les ordinaux de
+  `SortedSetDocValues` sont des `number` ; les arithmétiques sur valeurs (delta, gcd) bouclent sur 64 bits (`BigInt.asIntN`).
 - Normes : les offsets du fichier de métadonnées sont lus en `bigint` (vLong/long) et convertis en `number` pour `seek` ; les valeurs de normes sont des `bigint`.
 
 ## Vérification

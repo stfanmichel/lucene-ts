@@ -15,10 +15,12 @@
  * limitations under the License.
  */
 
-// Port of org.apache.lucene.index.SortedSetDocValues (Lucene 5.2.1) -- PARTIAL.
-// Deviation: ordinals are numbers (never beyond 2^53). termsEnum() (SortedSetDocValuesTermsEnum) is added with M4.
+// Port of org.apache.lucene.index.SortedSetDocValues (Lucene 5.2.1).
+// Deviation: ordinals are numbers (never beyond 2^53).
 
 import type { BytesRef } from "../util/BytesRef.js";
+import { SortedSetDocValuesTermsEnum } from "./SortedSetDocValuesTermsEnum.js";
+import type { TermsEnum } from "./TermsEnum.js";
 
 /**
  * A per-document set of presorted byte[] values. Per-Document values in a SortedDocValues are deduplicated,
@@ -60,5 +62,10 @@ export abstract class SortedSetDocValues {
       }
     }
     return -(low + 1); // key not found.
+  }
+
+  /** Returns a {@link TermsEnum} over the values. The enum supports {@link TermsEnum.ord} and {@link TermsEnum.seekExact}. */
+  termsEnum(): TermsEnum {
+    return new SortedSetDocValuesTermsEnum(this);
   }
 }

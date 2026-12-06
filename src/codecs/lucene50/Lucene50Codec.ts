@@ -17,19 +17,20 @@
 
 // Port of org.apache.lucene.codecs.lucene50.Lucene50Codec (Lucene 5.2.1) -- PARTIAL.
 //
-// The segment-level metadata formats (segment info, field infos, compound files, live docs), stored fields and
-// postings (per-field, Lucene50PostingsFormat) are real. The doc values, term vectors and norms formats are not ported
-// yet and throw UnsupportedOperationException: they arrive with milestone M4 of ROADMAP-LECTURE.md, at which point this
-// class gets its Java shape (Mode constructor, per-field docvalues) back.
+// The segment-level metadata formats (segment info, field infos, compound files, live docs), stored fields, postings
+// (per-field, Lucene50PostingsFormat), norms and doc values (per-field, Lucene50DocValuesFormat) are real. The term
+// vectors format is not ported yet and throws UnsupportedOperationException (milestone M4c of ROADMAP-LECTURE.md), at
+// which point this class gets its Java shape (Mode constructor) back.
 
 import { UnsupportedOperationException } from "../../errors.js";
 import { Codec } from "../Codec.js";
 import type { CompoundFormat } from "../CompoundFormat.js";
-import type { DocValuesFormat } from "../DocValuesFormat.js";
+import { DocValuesFormat } from "../DocValuesFormat.js";
 import type { FieldInfosFormat } from "../FieldInfosFormat.js";
 import type { LiveDocsFormat } from "../LiveDocsFormat.js";
 import type { NormsFormat } from "../NormsFormat.js";
 import { PostingsFormat } from "../PostingsFormat.js";
+import { PerFieldDocValuesFormat } from "../perfield/PerFieldDocValuesFormat.js";
 import { PerFieldPostingsFormat } from "../perfield/PerFieldPostingsFormat.js";
 import type { SegmentInfoFormat } from "../SegmentInfoFormat.js";
 import type { StoredFieldsFormat } from "../StoredFieldsFormat.js";
@@ -52,6 +53,8 @@ export class Lucene50Codec extends Codec {
 
   private readonly postingsFormat_: PostingsFormat;
   private defaultFormat_: PostingsFormat | null = null;
+  private readonly docValuesFormat_: DocValuesFormat;
+  private defaultDVFormat_: DocValuesFormat | null = null;
 
   /** Instantiates a new codec. */
   constructor() {
@@ -66,6 +69,23 @@ export class Lucene50Codec extends Codec {
         return codec.getPostingsFormatForField(field);
       }
     })();
+    this.docValuesFormat_ = new (class extends PerFieldDocValuesFormat {
+      constructor() {
+        super();
+      }
+      getDocValuesFormatForField(field: string): DocValuesFormat {
+        return codec.getDocValuesFormatForField(field);
+      }
+    })();
+  }
+
+  /**
+   * Returns the docvalues format that should be used for writing new segments of <code>field</code>. The default
+   * implementation always returns "Lucene50". (Resolved lazily: formats are registered by DefaultCodecs.)
+   */
+  getDocValuesFormatForField(_field: string): DocValuesFormat {
+    if (this.defaultDVFormat_ === null) this.defaultDVFormat_ = DocValuesFormat.forName("Lucene50");
+    return this.defaultDVFormat_;
   }
 
   /**
@@ -106,7 +126,7 @@ export class Lucene50Codec extends Codec {
   }
 
   docValuesFormat(): DocValuesFormat {
-    throw new UnsupportedOperationException("Lucene50 doc values format is not ported yet (milestone M4)");
+    return this.docValuesFormat_;
   }
 
   normsFormat(): NormsFormat {

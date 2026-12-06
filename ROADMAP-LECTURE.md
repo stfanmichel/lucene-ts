@@ -54,7 +54,13 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
   patched bitset, patched table ; instance de merge ; `ramBytesUsed`/`getChildResources`). Comparé au Java sur 2 index générés (5 segments,
   champs choisis pour couvrir chaque encodage, suppressions) : valeurs de toutes les normes, toString, RAM, enfants, merge instance
   + 89 cas de fichiers .nvd/.nvm/.cfs corrompus/tronqués.
-- Suite : M4b (doc values), M4c (vecteurs) — ce qui débloque l'ouverture de tous les index 5.x de test — puis M5.
+- M4b (doc values) : fait. `Lucene50DocValuesFormat` + `Lucene50DocValuesProducer` (numeric const/delta/gcd/table, binary fixe/variable/préfixe-compressé
+  avec index inverse, sorted/sortedset/sortednumeric mono- et multi-valués, `getDocsWithField`, instance de merge, `ramBytesUsed`), `PerFieldDocValuesFormat`
+  (lecture), `DocValues`, `RandomAccessOrds`, `Singleton*DocValues`, `SortedDocValuesTermsEnum`/`SortedSetDocValuesTermsEnum` ; `Lucene50Codec.docValuesFormat()` branché.
+  Comparé au Java : 2 index générés (23 champs couvrant chaque encodage, valeurs extrêmes, valeurs manquantes, dictionnaires > 1024 termes) + génération de base de
+  tous les segments Lucene50 des fixtures (dump exhaustif : valeurs, ords, lookupTerm, TermsEnum seekCeil/seekExact/next, RAM par champ, arbre des ressources, merge instance)
+  + 128 cas de fichiers .dvd/.dvm/.cfs corrompus/tronqués. Les générations de mises à jour (dvupdates) passent par `SegmentDocValuesProducer` : validées au niveau lecteur après M4c.
+- Suite : M4c (vecteurs) — ce qui débloque l'ouverture de tous les index 5.x de test — puis M5.
 
 ## Hors périmètre pour l'instant
 Écriture d'index (IndexWriter, DocumentsWriter, merges, codecs en écriture), NRT, snapshots, `CheckIndex`, `IndexUpgrader`,

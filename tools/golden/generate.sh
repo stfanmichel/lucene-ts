@@ -172,3 +172,14 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenNorms dump
 echo "wrote $ROOT/test/golden/norms.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenNorms corrupt "$IDX"/norms-cfs "$IDX"/norms-nocfs > "$ROOT/test/golden/norms-corrupt.json"
 echo "wrote $ROOT/test/golden/norms-corrupt.json"
+
+# doc values (Lucene50DocValuesProducer, PerFieldDocValuesFormat, DocValues, TermsEnums over the dictionaries): two generated
+# indexes covering every numeric / binary / sorted / sortedset / sortednumeric encoding, + core generation of every fixture, + damaged
+# .dvd/.dvm/.cfs files.
+rm -rf "$IDX"/dv-*
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenDocValues gen "$IDX"
+find "$IDX" -name write.lock -delete
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenDocValues dump "$IDX"/* > "$ROOT/test/golden/docvalues.json"
+echo "wrote $ROOT/test/golden/docvalues.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenDocValues corrupt "$IDX"/dv-cfs "$IDX"/dv-nocfs "$IDX"/index.5.2.0-cfs > "$ROOT/test/golden/docvalues-corrupt.json"
+echo "wrote $ROOT/test/golden/docvalues-corrupt.json"

@@ -15,11 +15,12 @@
  * limitations under the License.
  */
 
-// Port of org.apache.lucene.index.SortedDocValues (Lucene 5.2.1) -- PARTIAL.
-// termsEnum() (SortedDocValuesTermsEnum) is added with milestone M4.
+// Port of org.apache.lucene.index.SortedDocValues (Lucene 5.2.1).
 
 import { BytesRef } from "../util/BytesRef.js";
 import { BinaryDocValues } from "./BinaryDocValues.js";
+import { SortedDocValuesTermsEnum } from "./SortedDocValuesTermsEnum.js";
+import type { TermsEnum } from "./TermsEnum.js";
 
 /**
  * A per-document byte[] with presorted values. Per-Document values in a SortedDocValues are deduplicated, dereferenced,
@@ -69,5 +70,10 @@ export abstract class SortedDocValues extends BinaryDocValues {
       }
     }
     return -(low + 1); // key not found.
+  }
+
+  /** Returns a {@link TermsEnum} over the values. The enum supports {@link TermsEnum.ord} and {@link TermsEnum.seekExact}. */
+  termsEnum(): TermsEnum {
+    return new SortedDocValuesTermsEnum(this);
   }
 }
