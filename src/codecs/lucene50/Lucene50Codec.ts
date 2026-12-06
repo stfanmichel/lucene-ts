@@ -37,6 +37,7 @@ import type { TermVectorsFormat } from "../TermVectorsFormat.js";
 import { Lucene50CompoundFormat } from "./Lucene50CompoundFormat.js";
 import { Lucene50FieldInfosFormat } from "./Lucene50FieldInfosFormat.js";
 import { Lucene50LiveDocsFormat } from "./Lucene50LiveDocsFormat.js";
+import { Lucene50NormsFormat } from "./Lucene50NormsFormat.js";
 import { Lucene50SegmentInfoFormat } from "./Lucene50SegmentInfoFormat.js";
 import { Lucene50StoredFieldsFormat } from "./Lucene50StoredFieldsFormat.js";
 
@@ -46,6 +47,7 @@ export class Lucene50Codec extends Codec {
   private readonly segmentInfosFormat_: SegmentInfoFormat = new Lucene50SegmentInfoFormat();
   private readonly liveDocsFormat_: LiveDocsFormat = new Lucene50LiveDocsFormat();
   private readonly compoundFormat_: CompoundFormat = new Lucene50CompoundFormat();
+  private readonly normsFormat_: NormsFormat = new Lucene50NormsFormat();
   private readonly storedFieldsFormat_: StoredFieldsFormat = new Lucene50StoredFieldsFormat();
 
   private readonly postingsFormat_: PostingsFormat;
@@ -108,6 +110,6 @@ export class Lucene50Codec extends Codec {
   }
 
   normsFormat(): NormsFormat {
-    throw new UnsupportedOperationException("Lucene50 norms format is not ported yet (milestone M4)");
+    return this.normsFormat_;
   }
 }

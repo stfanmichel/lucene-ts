@@ -260,7 +260,8 @@ globales de la machine (pas d'accès réseau pour `npm install`). Un `npm instal
 - `CloseableThreadLocal` : un seul emplacement (runtime mono-thread) ; les clones de `StoredFieldsReader` sont donc créés une fois par segment.
 - `IndexReader` : pas de vérification « ne doit pas être étendu directement » ; les lecteurs parents sont des `WeakRef`.
 - Les générations (`getDocValuesGen`, `getFieldInfosGen`, `getDelGen`) sont des `number` ; `-1` = pas de génération.
-- Constantes `ramBytesUsed` mesurées : `SegmentDocValuesProducer` 24, `Long` 24.
+- Constantes `ramBytesUsed` mesurées : `SegmentDocValuesProducer` 24, `Long` 24, `Lucene50NormsProducer` 40.
+- Normes : les offsets du fichier de métadonnées sont lus en `bigint` (vLong/long) et convertis en `number` pour `seek` ; les valeurs de normes sont des `bigint`.
 
 ## Vérification
 

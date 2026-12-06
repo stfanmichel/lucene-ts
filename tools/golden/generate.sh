@@ -162,3 +162,13 @@ echo "wrote $ROOT/test/golden/postings-corrupt.json"
 # or term vectors can be read by the TypeScript port until M4.
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenReader dump "$IDX"/postings-cfs "$IDX"/postings-nocfs "$IDX"/gen-empty > "$ROOT/test/golden/reader.json"
 echo "wrote $ROOT/test/golden/reader.json"
+
+# norms (Lucene50NormsProducer): two generated indexes whose fields hit every norms encoding (constant, byte array, table, delta,
+# indirect, patched bitset, patched table), + damaged .nvd/.nvm/.cfs files.
+rm -rf "$IDX"/norms-*
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenNorms gen "$IDX"
+find "$IDX" -name write.lock -delete
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenNorms dump "$IDX"/norms-cfs "$IDX"/norms-nocfs > "$ROOT/test/golden/norms.json"
+echo "wrote $ROOT/test/golden/norms.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenNorms corrupt "$IDX"/norms-cfs "$IDX"/norms-nocfs > "$ROOT/test/golden/norms-corrupt.json"
+echo "wrote $ROOT/test/golden/norms-corrupt.json"

@@ -50,7 +50,11 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
   toString, numDocs/maxDoc, feuilles, commits, stats par champ, vue fusionnée (termes, postings avec liveDocs `MultiBits` et enveloppe `BitsSlice`,
   seeks, advance) et `MultiReader`. Les index avec normes / doc values / vecteurs (tous les index 5.x générés par Java sauf postings-*)
   lèvent `UnsupportedOperationException` à l'ouverture tant que M4 n'est pas fait.
-- Suite : M4 (normes, doc values, vecteurs) — ce qui débloque l'ouverture de tous les index 5.x de test — puis M5.
+- M4a (normes) : fait. `Lucene50NormsFormat` + `Lucene50NormsProducer` (les 7 encodages : constant, byte array, table, delta, indirect,
+  patched bitset, patched table ; instance de merge ; `ramBytesUsed`/`getChildResources`). Comparé au Java sur 2 index générés (5 segments,
+  champs choisis pour couvrir chaque encodage, suppressions) : valeurs de toutes les normes, toString, RAM, enfants, merge instance
+  + 89 cas de fichiers .nvd/.nvm/.cfs corrompus/tronqués.
+- Suite : M4b (doc values), M4c (vecteurs) — ce qui débloque l'ouverture de tous les index 5.x de test — puis M5.
 
 ## Hors périmètre pour l'instant
 Écriture d'index (IndexWriter, DocumentsWriter, merges, codecs en écriture), NRT, snapshots, `CheckIndex`, `IndexUpgrader`,

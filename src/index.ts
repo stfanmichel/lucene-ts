@@ -225,6 +225,8 @@ export { Lucene50PostingsFormat, IntBlockTermState } from "./codecs/lucene50/Luc
 export { Lucene50PostingsReader } from "./codecs/lucene50/Lucene50PostingsReader.js";
 export { Lucene50SkipReader } from "./codecs/lucene50/Lucene50SkipReader.js";
 export { ForUtil } from "./codecs/lucene50/ForUtil.js";
+export { Lucene50NormsFormat } from "./codecs/lucene50/Lucene50NormsFormat.js";
+export { Lucene50NormsProducer } from "./codecs/lucene50/Lucene50NormsProducer.js";
 export { IndexReader, type ReaderClosedListener } from "./index/IndexReader.js";
 export { LeafReader, type CoreClosedListener } from "./index/LeafReader.js";
 export { CompositeReader } from "./index/CompositeReader.js";
