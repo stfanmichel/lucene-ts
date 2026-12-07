@@ -222,7 +222,7 @@ export function dumpField(terms: Terms, live: Bits | null): Record<string, any> 
     targets.push(new BytesRef(plus));
     if (b.length > 1) targets.push(new BytesRef(raw.slice(0, raw.length - 1)));
     const minus = raw.slice();
-    if (minus[minus.length - 1] > 0) {
+    if (((minus[minus.length - 1]! << 24) >> 24) > 0) { // Java bytes are signed
       minus[minus.length - 1]--;
       targets.push(new BytesRef(minus));
     }

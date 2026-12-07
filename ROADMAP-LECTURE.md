@@ -65,7 +65,11 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
   Comparé au Java : 2 index générés (6 champs couvrant chaque combinaison de flags, 0..6 champs par doc, même champ deux fois, suppressions, segments multi-chunks)
   + tous les segments Lucene50 des fixtures (dump exhaustif de chaque document, probes d'états illégaux, seekCeil/seekExact, clone, RAM, arbre des ressources)
   + 139 cas de fichiers .tvd/.tvx/.cfs corrompus/tronqués.
-- Suite : ouvrir tous les index 5.x de test avec un `SegmentReader` complet (dont les générations de doc values), puis M5.
+- M4d (SegmentReader de bout en bout) : fait. Les 26 index de test (tous les index 5.x, dont les générations de doc values `dvupdates`/`gen-dvupdates`, suppressions,
+  segments compound ou non) s'ouvrent avec `DirectoryReader`/`SegmentReader` et donnent les mêmes résultats que Java : stored fields, postings (avec liveDocs), normes,
+  doc values (producer et API LeafReader), vecteurs, field infos, RAM, arbre des ressources (`segreader.json`) ; `reader.json` couvre désormais tous les index.
+  (L'ordre des producers de `SegmentDocValuesProducer` vient d'un set d'identité Java : comparé sans ordre.)
+- Suite : M5 (recherche : util.automaton, Terms.intersect, IndexSearcher, Query/Weight/Scorer, similarités), puis M6 (codecs 4.x), M7 (analyse).
 
 ## Hors périmètre pour l'instant
 Écriture d'index (IndexWriter, DocumentsWriter, merges, codecs en écriture), NRT, snapshots, `CheckIndex`, `IndexUpgrader`,

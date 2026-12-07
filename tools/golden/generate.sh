@@ -160,7 +160,7 @@ echo "wrote $ROOT/test/golden/postings-corrupt.json"
 
 # index readers (DirectoryReader / SegmentReader / MultiReader / MultiFields...): only indexes without norms, doc values
 # or term vectors can be read by the TypeScript port until M4.
-java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenReader dump "$IDX"/postings-cfs "$IDX"/postings-nocfs "$IDX"/gen-empty > "$ROOT/test/golden/reader.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenReader dump "$IDX"/* > "$ROOT/test/golden/reader.json"
 echo "wrote $ROOT/test/golden/reader.json"
 
 # norms (Lucene50NormsProducer): two generated indexes whose fields hit every norms encoding (constant, byte array, table, delta,
@@ -193,3 +193,8 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenVectors du
 echo "wrote $ROOT/test/golden/vectors.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenVectors corrupt "$IDX"/tv-cfs "$IDX"/tv-nocfs "$IDX"/index.5.2.0-cfs > "$ROOT/test/golden/vectors-corrupt.json"
 echo "wrote $ROOT/test/golden/vectors-corrupt.json"
+
+# end-to-end SegmentReader on every fixture (stored fields, postings + live docs, norms, doc values incl. generations, vectors).
+# NB: must run after every fixture generator above.
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSegReader dump "$IDX"/* > "$ROOT/test/golden/segreader.json"
+echo "wrote $ROOT/test/golden/segreader.json"

@@ -209,7 +209,7 @@ function readerDump(dir: FSDirectory): Record<string, any> {
     o.docMinus = tryOp(() => "" + r.document(-1));
     o.docMax = tryOp(() => "" + r.document(r.maxDoc()));
     const tv: string[] = [];
-    for (let d = 0; d < r.maxDoc(); d += Math.max(1, Math.floor(r.maxDoc() / 20))) tv.push(d + ":" + r.getTermVectors(d) + ":" + r.getTermVector(d, "f_pos"));
+    for (let d = 0; d < r.maxDoc(); d += Math.max(1, Math.floor(r.maxDoc() / 20))) tv.push(d + ":" + (r.getTermVectors(d) === null ? "null" : "fields") + ":" + r.getTermVector(d, "f_pos"));
     o.termVectors = tv;
     o.fields = fieldsDump(r);
     const mr = new MultiReader([r, r], false);

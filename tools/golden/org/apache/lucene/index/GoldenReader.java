@@ -164,7 +164,7 @@ public class GoldenReader {
       sb.append(",\"docMinus\":").append(GoldenSegments.js(tryOp(() -> "" + r.document(-1))));
       sb.append(",\"docMax\":").append(GoldenSegments.js(tryOp(() -> "" + r.document(r.maxDoc()))));
       List<String> tv = new ArrayList<>();
-      for (int d = 0; d < r.maxDoc(); d += Math.max(1, r.maxDoc() / 20)) tv.add(d + ":" + r.getTermVectors(d) + ":" + r.getTermVector(d, "f_pos"));
+      for (int d = 0; d < r.maxDoc(); d += Math.max(1, r.maxDoc() / 20)) tv.add(d + ":" + (r.getTermVectors(d) == null ? "null" : "fields") + ":" + r.getTermVector(d, "f_pos"));
       sb.append(",\"termVectors\":").append(list(tv));
       sb.append(",\"fields\":").append(fieldsDump(r, "dir"));
       // MultiReader over the same reader twice (not closing) and a nested composite
