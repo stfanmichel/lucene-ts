@@ -183,3 +183,13 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenDocValues 
 echo "wrote $ROOT/test/golden/docvalues.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenDocValues corrupt "$IDX"/dv-cfs "$IDX"/dv-nocfs "$IDX"/index.5.2.0-cfs > "$ROOT/test/golden/docvalues-corrupt.json"
 echo "wrote $ROOT/test/golden/docvalues-corrupt.json"
+
+# term vectors (CompressingTermVectorsReader / Lucene50TermVectorsFormat): two generated indexes covering terms-only / positions /
+# offsets / positions+offsets / payloads, multi-field docs, multi-chunk segments, + every Lucene50 fixture + damaged .tvd/.tvx/.cfs files.
+rm -rf "$IDX"/tv-*
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenVectors gen "$IDX"
+find "$IDX" -name write.lock -delete
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenVectors dump "$IDX"/* > "$ROOT/test/golden/vectors.json"
+echo "wrote $ROOT/test/golden/vectors.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenVectors corrupt "$IDX"/tv-cfs "$IDX"/tv-nocfs "$IDX"/index.5.2.0-cfs > "$ROOT/test/golden/vectors-corrupt.json"
+echo "wrote $ROOT/test/golden/vectors-corrupt.json"

@@ -18,11 +18,9 @@
 // Port of org.apache.lucene.codecs.lucene50.Lucene50Codec (Lucene 5.2.1) -- PARTIAL.
 //
 // The segment-level metadata formats (segment info, field infos, compound files, live docs), stored fields, postings
-// (per-field, Lucene50PostingsFormat), norms and doc values (per-field, Lucene50DocValuesFormat) are real. The term
-// vectors format is not ported yet and throws UnsupportedOperationException (milestone M4c of ROADMAP-LECTURE.md), at
-// which point this class gets its Java shape (Mode constructor) back.
+// (per-field, Lucene50PostingsFormat), norms, doc values (per-field, Lucene50DocValuesFormat) and term vectors are real
+// (read side). This class gets its Java shape (Mode constructor) back with the write path.
 
-import { UnsupportedOperationException } from "../../errors.js";
 import { Codec } from "../Codec.js";
 import type { CompoundFormat } from "../CompoundFormat.js";
 import { DocValuesFormat } from "../DocValuesFormat.js";
@@ -41,6 +39,7 @@ import { Lucene50LiveDocsFormat } from "./Lucene50LiveDocsFormat.js";
 import { Lucene50NormsFormat } from "./Lucene50NormsFormat.js";
 import { Lucene50SegmentInfoFormat } from "./Lucene50SegmentInfoFormat.js";
 import { Lucene50StoredFieldsFormat } from "./Lucene50StoredFieldsFormat.js";
+import { Lucene50TermVectorsFormat } from "./Lucene50TermVectorsFormat.js";
 
 /** Implements the Lucene 5.0 index format, with configurable per-field postings and docvalues formats. */
 export class Lucene50Codec extends Codec {
@@ -50,6 +49,7 @@ export class Lucene50Codec extends Codec {
   private readonly compoundFormat_: CompoundFormat = new Lucene50CompoundFormat();
   private readonly normsFormat_: NormsFormat = new Lucene50NormsFormat();
   private readonly storedFieldsFormat_: StoredFieldsFormat = new Lucene50StoredFieldsFormat();
+  private readonly vectorsFormat_: TermVectorsFormat = new Lucene50TermVectorsFormat();
 
   private readonly postingsFormat_: PostingsFormat;
   private defaultFormat_: PostingsFormat | null = null;
@@ -102,7 +102,7 @@ export class Lucene50Codec extends Codec {
   }
 
   termVectorsFormat(): TermVectorsFormat {
-    throw new UnsupportedOperationException("Lucene50 term vectors format is not ported yet (milestone M4)");
+    return this.vectorsFormat_;
   }
 
   postingsFormat(): PostingsFormat {

@@ -230,6 +230,9 @@ export { Lucene50NormsProducer } from "./codecs/lucene50/Lucene50NormsProducer.j
 export { Lucene50DocValuesFormat } from "./codecs/lucene50/Lucene50DocValuesFormat.js";
 export { Lucene50DocValuesProducer } from "./codecs/lucene50/Lucene50DocValuesProducer.js";
 export { Lucene50DocValuesConsumer } from "./codecs/lucene50/Lucene50DocValuesConsumer.js";
+export { CompressingTermVectorsFormat } from "./codecs/compressing/CompressingTermVectorsFormat.js";
+export { CompressingTermVectorsReader } from "./codecs/compressing/CompressingTermVectorsReader.js";
+export { Lucene50TermVectorsFormat } from "./codecs/lucene50/Lucene50TermVectorsFormat.js";
 export { PerFieldDocValuesFormat } from "./codecs/perfield/PerFieldDocValuesFormat.js";
 export { DocValues } from "./index/DocValues.js";
 export { RandomAccessOrds } from "./index/RandomAccessOrds.js";

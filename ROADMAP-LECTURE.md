@@ -60,7 +60,12 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
   Comparé au Java : 2 index générés (23 champs couvrant chaque encodage, valeurs extrêmes, valeurs manquantes, dictionnaires > 1024 termes) + génération de base de
   tous les segments Lucene50 des fixtures (dump exhaustif : valeurs, ords, lookupTerm, TermsEnum seekCeil/seekExact/next, RAM par champ, arbre des ressources, merge instance)
   + 128 cas de fichiers .dvd/.dvm/.cfs corrompus/tronqués. Les générations de mises à jour (dvupdates) passent par `SegmentDocValuesProducer` : validées au niveau lecteur après M4c.
-- Suite : M4c (vecteurs) — ce qui débloque l'ouverture de tous les index 5.x de test — puis M5.
+- M4c (vecteurs de termes) : fait. `CompressingTermVectorsReader` (chunks, flags positions/offsets/payloads, `TVFields`/`TVTerms`/`TVTermsEnum`/`TVPostingsEnum`,
+  instance clone, `ramBytesUsed`), `CompressingTermVectorsFormat` (lecture), `Lucene50TermVectorsFormat` ; `Lucene50Codec.termVectorsFormat()` branché.
+  Comparé au Java : 2 index générés (6 champs couvrant chaque combinaison de flags, 0..6 champs par doc, même champ deux fois, suppressions, segments multi-chunks)
+  + tous les segments Lucene50 des fixtures (dump exhaustif de chaque document, probes d'états illégaux, seekCeil/seekExact, clone, RAM, arbre des ressources)
+  + 139 cas de fichiers .tvd/.tvx/.cfs corrompus/tronqués.
+- Suite : ouvrir tous les index 5.x de test avec un `SegmentReader` complet (dont les générations de doc values), puis M5.
 
 ## Hors périmètre pour l'instant
 Écriture d'index (IndexWriter, DocumentsWriter, merges, codecs en écriture), NRT, snapshots, `CheckIndex`, `IndexUpgrader`,

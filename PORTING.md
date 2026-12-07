@@ -260,6 +260,7 @@ globales de la machine (pas d'accès réseau pour `npm install`). Un `npm instal
 - `CloseableThreadLocal` : un seul emplacement (runtime mono-thread) ; les clones de `StoredFieldsReader` sont donc créés une fois par segment.
 - `IndexReader` : pas de vérification « ne doit pas être étendu directement » ; les lecteurs parents sont des `WeakRef`.
 - Les générations (`getDocValuesGen`, `getFieldInfosGen`, `getDelGen`) sont des `number` ; `-1` = pas de génération.
+- Vecteurs : `new int[n]` avec n négatif (données corrompues) → `NegativeArraySizeException` via `newInts` ; `TVTermsEnum.ord()/seekExact(long)` lèvent `UnsupportedOperationException` comme en Java ; `ramBytesUsed` du lecteur = celui de l'index.
 - Constantes `ramBytesUsed` mesurées : `SegmentDocValuesProducer` 24, `Long` 24, `Lucene50NormsProducer` 40, `Lucene50DocValuesProducer` 72.
 - Doc values : `LongBinaryDocValues` n'existe pas (`BinaryDocValues.get(id)` couvre `get(long)`/`get(int)`) ; les surcharges Java `DocValues.singleton(SortedDocValues)` et
   `singleton(NumericDocValues, Bits)` sont `singletonSorted` / `singleton` ; `unwrapSingleton` et `docsWithValue` fusionnent leurs surcharges par type ; les ordinaux de
