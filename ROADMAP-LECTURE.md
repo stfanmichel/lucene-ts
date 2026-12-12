@@ -69,6 +69,12 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
   segments compound ou non) s'ouvrent avec `DirectoryReader`/`SegmentReader` et donnent les mêmes résultats que Java : stored fields, postings (avec liveDocs), normes,
   doc values (producer et API LeafReader), vecteurs, field infos, RAM, arbre des ressources (`segreader.json`) ; `reader.json` couvre désormais tous les index.
   (L'ordre des producers de `SegmentDocValuesProducer` vient d'un set d'identité Java : comparé sans ordre.)
+- M6a/M6b (index 4.x, début) : fait. 54 index de test 4.0 → 4.10 (zips de backward-codecs : cfs/nocfs, optimized, dvupdates.4.8.0, moreterms.4.0.0) ajoutés aux fixtures.
+  Portés : `Lucene40SegmentInfoFormat`, `Lucene46SegmentInfoFormat`, `Lucene40/42/46FieldInfosFormat`, `Lucene40CompoundFormat/Reader`, `Lucene40LiveDocsFormat` + `BitVector`,
+  `UndeadNormsProducer`, `Lucene40StoredFieldsFormat/Reader`, `Lucene41StoredFieldsFormat/Reader/IndexReader` ; les 7 codecs `Lucene40`…`Lucene410` sont enregistrés
+  (les formats pas encore portés — postings 40/41, normes, doc values, vecteurs — sont des placeholders qui lèvent `UnsupportedOperationException("… not ported yet")`).
+  Comparé au Java : segments_N / .si / .fnm / compound / .del de tous les index 4.x (+ 2 862 cas de fichiers corrompus) et stored fields de tous les index 4.x (+ 851 cas corrompus).
+- Suite M6 : postings 4.x (BlockTree 4.0 + Lucene40/41PostingsReader), normes 40/42/49, doc values 40/42/45/49/410, vecteurs 40/42 ; puis lecteur de bout en bout sur les index 4.x.
 - Suite : M5 (recherche : util.automaton, Terms.intersect, IndexSearcher, Query/Weight/Scorer, similarités), puis M6 (codecs 4.x), M7 (analyse).
 
 ## Hors périmètre pour l'instant

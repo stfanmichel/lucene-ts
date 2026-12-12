@@ -146,13 +146,16 @@ public class GoldenStoredFields {
             sb.append(GoldenSegments.js(v.log.toString()));
           }
           sb.append("],\"merge\":[");
-          try (StoredFieldsReader m = r.getMergeInstance()) {
+          StoredFieldsReader m = r.getMergeInstance();
+          try {
             for (int d = 0; d < max; d++) {
               DocumentStoredFieldVisitor v = new DocumentStoredFieldVisitor();
               m.visitDocument(d, v);
               if (d > 0) sb.append(',');
               sb.append(GoldenSegments.js(digest(dumpDoc(v.getDocument()).getBytes(StandardCharsets.UTF_8))));
             }
+          } finally {
+            if (m != r) m.close(); // old codecs return the reader itself
           }
           sb.append("],\"clone\":[");
           try (StoredFieldsReader c = r.clone()) {

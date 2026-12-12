@@ -383,7 +383,7 @@ public class GoldenSegments {
       }
       Collections.sort(names);
       for (String n : names) {
-        if (!(n.startsWith("segments_") || n.endsWith(".si") || n.endsWith(".fnm") || n.endsWith(".cfe") || n.endsWith(".liv") || n.endsWith(".cfs"))) continue;
+        if (!(n.startsWith("segments_") || n.endsWith(".si") || n.endsWith(".fnm") || n.endsWith(".cfe") || n.endsWith(".liv") || n.endsWith(".del") || n.endsWith(".cfs"))) continue;
         long len = src.resolve(n).toFile().length();
         List<String> muts = new ArrayList<>();
         for (long off : new long[] {0, 4, 8, 13, 20, 33, len / 2, len - 17, len - 9, len - 1}) {

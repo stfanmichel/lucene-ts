@@ -226,7 +226,8 @@ test("corrupted / truncated metadata files vs Java (" + Object.keys(corrupt).len
       const out = m[0] === "x" ? (() => { data[v]! ^= 0x55; return data; })() : data.subarray(0, v);
       writeFileSync(join(w, file), out);
       // paths of the scratch directories differ (Java's was /tmp/goldencorruptNNN/w)
-      const norm = (x: string): string => x.replace(/\/tmp\/(goldencorrupt|tscorrupt)[A-Za-z0-9]*\/w/g, "TMP").replace("EX:AssertionError:null", "EX:AssertionError:"); // Java assertions have a null message
+      const norm = (x: string): string => x.replace(/\/tmp\/(goldencorrupt|tscorrupt)[A-Za-z0-9]*\/w/g, "TMP").replace("EX:AssertionError:null", "EX:AssertionError:") // Java assertions have a null message
+        .replace(/files: \[([^\]]*)\]/g, (_m, l: string) => "files: [" + l.split(", ").sort().join(", ") + "]"); // Java prints its HashMap order
       const got = norm(touch(w));
       n++;
       if (got !== norm(corrupt[key]!)) bad.push(key + "\n  java: " + corrupt[key] + "\n  ts:   " + got);

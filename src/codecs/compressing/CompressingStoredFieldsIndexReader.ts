@@ -20,7 +20,7 @@
 // Deviation: startPointers/avgChunkSizes (long[] in Java) are number[] (file pointers and sizes); packed deltas are
 // read as bigint and zig-zag decoded as bigint, then narrowed like Java's (int)/(long) casts.
 
-import { IllegalArgumentException } from "../../errors.js";
+import { ArrayIndexOutOfBoundsException, IllegalArgumentException } from "../../errors.js";
 import { CorruptIndexException } from "../../index/CorruptIndexException.js";
 import type { SegmentInfo } from "../../index/SegmentInfo.js";
 import type { IndexInput } from "../../store/IndexInput.js";
@@ -29,6 +29,12 @@ import { Accountables } from "../../util/Accountables.js";
 import { BitUtil } from "../../util/BitUtil.js";
 import { PackedInts, type PackedIntsReader } from "../../util/packed/PackedInts.js";
 import { RamUsageEstimator } from "../../util/RamUsageEstimator.js";
+
+/** Java array access: an out-of-range index (corrupt data) is an ArrayIndexOutOfBoundsException. */
+function at<T>(a: ArrayLike<T>, i: number): T {
+  if (i < 0 || i >= a.length) throw new ArrayIndexOutOfBoundsException("Index " + i + " out of bounds for length " + a.length);
+  return a[i]!;
+}
 
 /** Random-access reader for CompressingStoredFieldsIndexWriter. */
 export class CompressingStoredFieldsIndexReader implements Accountable {
@@ -109,20 +115,20 @@ export class CompressingStoredFieldsIndexReader implements Accountable {
   }
 
   private relativeDocBase(block: number, relativeChunk: number): number {
-    const expected = Math.imul(this.avgChunkDocs[block]!, relativeChunk);
-    const delta = BitUtil.zigZagDecode(this.docBasesDeltas[block]!.get(relativeChunk));
+    const expected = Math.imul(at(this.avgChunkDocs, block), relativeChunk);
+    const delta = BitUtil.zigZagDecode(at(this.docBasesDeltas, block).get(relativeChunk));
     return (expected + Number(BigInt.asIntN(32, delta))) | 0;
   }
 
   private relativeStartPointer(block: number, relativeChunk: number): number {
-    const expected = this.avgChunkSizes[block]! * relativeChunk;
-    const delta = BitUtil.zigZagDecode(this.startPointersDeltas[block]!.get(relativeChunk));
+    const expected = at(this.avgChunkSizes, block) * relativeChunk;
+    const delta = BitUtil.zigZagDecode(at(this.startPointersDeltas, block).get(relativeChunk));
     return expected + Number(delta);
   }
 
   private relativeChunk(block: number, relativeDoc: number): number {
     let lo = 0;
-    let hi = this.docBasesDeltas[block]!.size() - 1;
+    let hi = at(this.docBasesDeltas, block).size() - 1;
     while (lo <= hi) {
       const mid = (lo + hi) >>> 1;
       const midValue = this.relativeDocBase(block, mid);
@@ -143,8 +149,8 @@ export class CompressingStoredFieldsIndexReader implements Accountable {
       throw new IllegalArgumentException("docID out of range [0-" + this.maxDoc + "]: " + docID);
     }
     const block = this.block(docID);
-    const relativeChunk = this.relativeChunk(block, docID - this.docBases[block]!);
-    return this.startPointers[block]! + this.relativeStartPointer(block, relativeChunk);
+    const relativeChunk = this.relativeChunk(block, docID - at(this.docBases, block));
+    return at(this.startPointers, block) + this.relativeStartPointer(block, relativeChunk);
   }
 
   clone(): CompressingStoredFieldsIndexReader {

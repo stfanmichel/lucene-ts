@@ -126,9 +126,14 @@ ACOMMON="$LUCENE/analysis/common/src/java/org/apache/lucene/analysis"
 mkdir -p "$SCRATCH/full"
 find "$CORE/java" "$ACOMMON/standard" "$ACOMMON/util" "$ACOMMON/core" "$ACOMMON/miscellaneous" -name '*.java' > "$SCRATCH/full/files.txt"
 javac --release 8 -nowarn -d "$SCRATCH/full" -sourcepath "$CORE/java:$LUCENE/analysis/common/src/java" @"$SCRATCH/full/files.txt" "$HERE/org/apache/lucene/index/GoldenSegments.java" "$HERE/org/apache/lucene/index/GoldenStoredFields.java"
-CP="$SCRATCH/full:$CORE/resources"
+# backward-codecs (Lucene 4.x read-only codecs) + their SPI registrations: needed to read the 4.x fixture indexes
+mkdir -p "$SCRATCH/bc"
+find "$LUCENE/backward-codecs/src/java" -name '*.java' > "$SCRATCH/bc/files.txt"
+javac --release 8 -nowarn -d "$SCRATCH/bc" -cp "$SCRATCH/full" -sourcepath "$LUCENE/backward-codecs/src/java:$CORE/java" @"$SCRATCH/bc/files.txt"
+CP="$SCRATCH/full:$SCRATCH/bc:$CORE/resources:$LUCENE/backward-codecs/src/resources"
 IDX="$ROOT/test/fixtures/indexes"
-# (the index.5.* / dvupdates.5.0.0 / moreterms.5.0.0 directories are unzipped from backward-codecs/src/test/org/apache/lucene/index/*.zip)
+# (the index.4.* / index.5.* / dvupdates.* / moreterms.* directories are unzipped from backward-codecs/src/test/org/apache/lucene/index/*.zip,
+#  files directly in the directory, write.lock removed)
 rm -rf "$IDX"/gen-*
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSegments gen "$IDX"
 find "$IDX" -name write.lock -delete
@@ -145,7 +150,7 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSegments g
 find "$IDX" -name write.lock -delete
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenStoredFields dump "$IDX"/* > "$ROOT/test/golden/storedfields.json"
 echo "wrote $ROOT/test/golden/storedfields.json"
-java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenStoredFields corrupt "$IDX"/stored-fast "$IDX"/stored-high "$IDX"/index.5.2.0-cfs "$IDX"/index.5.0.0-nocfs > "$ROOT/test/golden/storedfields-corrupt.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenStoredFields corrupt "$IDX"/stored-fast "$IDX"/stored-high "$IDX"/index.5.2.0-cfs "$IDX"/index.5.0.0-nocfs "$IDX"/index.4.0.0-cfs "$IDX"/index.4.0.0-nocfs "$IDX"/index.4.1.0-cfs "$IDX"/index.4.2.0-nocfs "$IDX"/index.4.10.0-cfs > "$ROOT/test/golden/storedfields-corrupt.json"
 echo "wrote $ROOT/test/golden/storedfields-corrupt.json"
 
 # postings (BlockTree terms + Lucene50 postings + PerField): two generated indexes (cfs / non-cfs, several segments,

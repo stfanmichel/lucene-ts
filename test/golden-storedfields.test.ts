@@ -147,7 +147,7 @@ function dumpIndex(path: string): Record<string, any> {
               merge.push(digest(utf8(dumpDoc(v.getDocument()))));
             }
           } finally {
-            m.close();
+            if (m !== r) m.close(); // old codecs return the reader itself
           }
           seg.merge = merge;
           const c = r.clone();
@@ -270,7 +270,7 @@ test("damaged stored fields files vs Java (" + Object.keys(corrupt).length + " c
         x.replace(/\/tmp\/(goldencorrupt|tscorrupt)[A-Za-z0-9]*\/w/g, "TMP")
           // messages that only exist in the JVM: array bounds, helpful NPE, null messages
           .replace(/EX:ArrayIndexOutOfBoundsException:[^|]*?(?= \|\||$)/g, "EX:ArrayIndexOutOfBoundsException:")
-          .replace(/EX:(NullPointerException:Cannot read field[^|]*?|TypeError:Cannot read properties of null[^|]*?)(?= \|\||$)/g, "EX:NPE")
+          .replace(/EX:(NullPointerException:Cannot (?:read field|invoke)[^|]*?|TypeError:Cannot read properties of null[^|]*?)(?= \|\||$)/g, "EX:NPE")
           .replace(/EX:(AssertionError|EOFException):null/g, "EX:$1:");
       const got = norm(touch(w, false) + " || " + touch(w, true));
       n++;
