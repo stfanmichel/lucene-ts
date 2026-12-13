@@ -162,6 +162,13 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenPostings d
 echo "wrote $ROOT/test/golden/postings.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenPostings corrupt "$IDX"/postings-cfs "$IDX"/postings-nocfs > "$ROOT/test/golden/postings-corrupt.json"
 echo "wrote $ROOT/test/golden/postings-corrupt.json"
+# postings of the Lucene 4.x indexes (Lucene40BlockTreeTermsReader + Lucene40/41PostingsReader); needs the backward-codecs
+# classes in CP and the GoldenBT helper (package-private block tree readers).
+javac --release 8 -nowarn -d "$SCRATCH/full" -cp "$SCRATCH/full:$SCRATCH/bc" -sourcepath "$CORE/java" "$HERE/org/apache/lucene/codecs/blocktree/GoldenBT.java" "$HERE/org/apache/lucene/index/GoldenPostings.java"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenPostings dump "$IDX"/index.4.* "$IDX"/dvupdates.4.8.0 "$IDX"/moreterms.4.0.0 > "$ROOT/test/golden/postings4x.json"
+echo "wrote $ROOT/test/golden/postings4x.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenPostings corrupt "$IDX"/index.4.0.0-nocfs "$IDX"/index.4.0.0-cfs "$IDX"/index.4.1.0-nocfs "$IDX"/index.4.6.0-nocfs "$IDX"/index.4.8.0-nocfs "$IDX"/index.4.10.4-nocfs "$IDX"/index.4.10.4-cfs "$IDX"/moreterms.4.0.0 > "$ROOT/test/golden/postings4x-corrupt.json"
+echo "wrote $ROOT/test/golden/postings4x-corrupt.json"
 
 # index readers (DirectoryReader / SegmentReader / MultiReader / MultiFields...): only indexes without norms, doc values
 # or term vectors can be read by the TypeScript port until M4.

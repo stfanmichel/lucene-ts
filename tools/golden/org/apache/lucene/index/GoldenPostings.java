@@ -189,11 +189,11 @@ public class GoldenPostings {
       .append(",\"docCount\":").append(terms.getDocCount()).append(",\"hasFreqs\":").append(terms.hasFreqs()).append(",\"hasOffsets\":").append(terms.hasOffsets())
       .append(",\"hasPositions\":").append(terms.hasPositions()).append(",\"hasPayloads\":").append(terms.hasPayloads())
       .append(",\"min\":\"").append(h(terms.getMin())).append("\",\"max\":\"").append(h(terms.getMax())).append("\"");
-    boolean single = terms instanceof org.apache.lucene.codecs.blocktree.FieldReader;
+    boolean single = org.apache.lucene.codecs.blocktree.GoldenBT.isBlockTree(terms);
     if (single) {
-      sb.append(",\"ram\":").append(((org.apache.lucene.codecs.blocktree.FieldReader) terms).ramBytesUsed());
+      sb.append(",\"ram\":").append(org.apache.lucene.codecs.blocktree.GoldenBT.ram(terms));
       sb.append(",\"toString\":").append(GoldenSegments.js(terms.toString()));
-      sb.append(",\"stats\":").append(GoldenSegments.js(((org.apache.lucene.codecs.blocktree.FieldReader) terms).getStats().toString()));
+      sb.append(",\"stats\":").append(GoldenSegments.js(org.apache.lucene.codecs.blocktree.GoldenBT.stats(terms)));
     }
 
     // enumerate every term
@@ -375,7 +375,7 @@ public class GoldenPostings {
       Directory segDir = si.getUseCompoundFile() ? si.getCodec().compoundFormat().getCompoundReader(dir, si, IOContext.READONCE) : dir;
       try {
         FieldInfos fis = si.getCodec().fieldInfosFormat().read(segDir, si, "", IOContext.READONCE);
-        Bits live = si.getCodec().liveDocsFormat().readLiveDocs(dir, sci, IOContext.READ);
+        Bits live = sci.hasDeletions() ? si.getCodec().liveDocsFormat().readLiveDocs(dir, sci, IOContext.READ) : null;
         try (FieldsProducer fp = si.getCodec().postingsFormat().fieldsProducer(new SegmentReadState(segDir, si, fis, IOContext.READ))) {
           fp.checkIntegrity();
           sb.append("\"producer\":").append(GoldenSegments.js(fp.toString()));
@@ -454,7 +454,7 @@ public class GoldenPostings {
       }
       java.util.Collections.sort(names);
       for (String n : names) {
-        if (!(n.endsWith(".tim") || n.endsWith(".tip") || n.endsWith(".doc") || n.endsWith(".pos") || n.endsWith(".pay") || n.endsWith(".cfs"))) continue;
+        if (!(n.endsWith(".tim") || n.endsWith(".tip") || n.endsWith(".doc") || n.endsWith(".pos") || n.endsWith(".pay") || n.endsWith(".frq") || n.endsWith(".prx") || n.endsWith(".cfs"))) continue;
         if (!n.startsWith("_0")) continue; // keep the number of cases reasonable
         long len = src.resolve(n).toFile().length();
         List<String> muts = new ArrayList<>();

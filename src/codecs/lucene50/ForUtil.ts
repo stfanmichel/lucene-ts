@@ -19,6 +19,7 @@
 // the encoders are not ported).
 // Deviation: decoded blocks are Int32Array and encoded blocks Uint8Array.
 
+import { ArrayIndexOutOfBoundsException } from "../../errors.js";
 import type { DataInput } from "../../store/DataInput.js";
 import type { IndexInput } from "../../store/IndexInput.js";
 import { lassert } from "../../util/assertions.js";
@@ -101,7 +102,7 @@ export class ForUtil {
    * @param decoded where to write decoded data
    */
   readBlock(input: IndexInput, encoded: Uint8Array, decoded: Int32Array): void {
-    const numBits = input.readByte();
+    const numBits = (input.readByte() << 24) >> 24; // Java byte is signed
     lassert(() => numBits <= 32, () => String(numBits));
 
     if (numBits === ForUtil.ALL_VALUES_EQUAL) {
@@ -110,6 +111,9 @@ export class ForUtil {
       return;
     }
 
+    if (numBits < 0) {
+      throw new ArrayIndexOutOfBoundsException("Index " + numBits + " out of bounds for length " + this.encodedSizes.length);
+    }
     const encodedSize = this.encodedSizes[numBits]!;
     input.readBytes(encoded, 0, encodedSize);
 
@@ -122,7 +126,7 @@ export class ForUtil {
 
   /** Skip the next block of data. */
   skipBlock(input: IndexInput): void {
-    const numBits = input.readByte();
+    const numBits = (input.readByte() << 24) >> 24; // Java byte is signed
     if (numBits === ForUtil.ALL_VALUES_EQUAL) {
       input.readVInt();
       return;

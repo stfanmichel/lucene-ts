@@ -1,6 +1,7 @@
 /** Shared helpers of the postings / reader differential tests (mirror GoldenPostings.java). */
 import { crc32 } from "node:zlib";
 import { FieldReader } from "../src/codecs/blocktree/FieldReader.js";
+import { Lucene40FieldReader } from "../src/codecs/blocktree/Lucene40FieldReader.js";
 import { PostingsEnum } from "../src/index/PostingsEnum.js";
 import type { Terms } from "../src/index/Terms.js";
 import { TermsEnum } from "../src/index/TermsEnum.js";
@@ -85,7 +86,7 @@ function shuffle<T>(list: T[], rnd: JavaRandom): void {
 
 export function dumpField(terms: Terms, live: Bits | null): Record<string, any> {
   const out: any = {};
-  const fr = terms as FieldReader;
+  const fr = terms as FieldReader | Lucene40FieldReader;
   out.size = terms.size();
   out.sumDocFreq = terms.getSumDocFreq();
   out.sumTTF = terms.getSumTotalTermFreq();
@@ -96,7 +97,7 @@ export function dumpField(terms: Terms, live: Bits | null): Record<string, any> 
   out.hasPayloads = terms.hasPayloads();
   out.min = h(terms.getMin());
   out.max = h(terms.getMax());
-  const single = terms instanceof FieldReader;
+  const single = terms instanceof FieldReader || terms instanceof Lucene40FieldReader;
   if (single) {
     out.ram = fr.ramBytesUsed();
     out.toString = String(terms);

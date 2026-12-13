@@ -29,6 +29,10 @@ import type { Bits } from "../src/util/Bits.js";
 import { BytesRef } from "../src/util/BytesRef.js";
 
 const golden: Record<string, any> = JSON.parse(readFileSync(new URL("./golden/postings.json", import.meta.url), "utf8"));
+// Lucene 4.x indexes (Lucene40BlockTreeTermsReader + Lucene40/Lucene41PostingsReader), produced by the original 5.2.1
+// with the backward-codecs jar over every index.4.* fixture, dvupdates.4.8.0 and moreterms.4.0.0.
+const golden4x: Record<string, any> = JSON.parse(readFileSync(new URL("./golden/postings4x.json", import.meta.url), "utf8"));
+Object.assign(golden, golden4x);
 const root = fileURLToPath(new URL("./fixtures/indexes/", import.meta.url));
 
 import { Crc, dumpField, drain, h } from "./postings-dump-lib.js";
@@ -79,7 +83,7 @@ function dumpIndex(path: string): Record<string, any> {
   }
 }
 
-for (const name of ["postings-cfs", "postings-nocfs"]) {
+for (const name of ["postings-cfs", "postings-nocfs", ...Object.keys(golden4x)]) {
   test("postings: " + name, () => {
     const exp = golden[name];
     assert.ok(exp, "no golden for " + name);
@@ -102,6 +106,8 @@ for (const name of ["postings-cfs", "postings-nocfs"]) {
 // every term and posting and, separately, checking integrity.
 // ---------------------------------------------------------------------------------------------------------------
 const corrupt: Record<string, string> = JSON.parse(readFileSync(new URL("./golden/postings-corrupt.json", import.meta.url), "utf8"));
+// 4.x indexes (.tim/.tip/.frq/.prx/.doc/.pos/.pay/.cfs of the first segment):
+Object.assign(corrupt, JSON.parse(readFileSync(new URL("./golden/postings4x-corrupt.json", import.meta.url), "utf8")));
 
 /** Removes "(resource ...)" / "(resource=...)" with balanced parentheses, like the Java harness. */
 function stripResource(m: string | null): string {
@@ -176,7 +182,7 @@ test("damaged postings files vs Java (" + Object.keys(corrupt).length + " cases)
         x.replace(/\/tmp\/(goldencorrupt|tscorrupt)[A-Za-z0-9]*\/w/g, "TMP")
           // messages that only exist in the JVM: array bounds, helpful NPE, null messages
           .replace(/EX:ArrayIndexOutOfBoundsException:[^|]*?(?= \|\||$)/g, "EX:ArrayIndexOutOfBoundsException:")
-          .replace(/EX:(NullPointerException:Cannot read field[^|]*?|TypeError:Cannot read properties of null[^|]*?)(?= \|\||$)/g, "EX:NPE")
+          .replace(/EX:(NullPointerException:Cannot (?:read field|invoke)[^|]*?|TypeError:Cannot read properties of null[^|]*?)(?= \|\||$)/g, "EX:NPE")
           .replace(/EX:(AssertionError|EOFException):null/g, "EX:$1:");
       const got = norm(touch(w, false) + " || " + touch(w, true));
       n++;

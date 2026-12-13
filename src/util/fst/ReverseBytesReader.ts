@@ -17,6 +17,7 @@
 
 // Port of org.apache.lucene.util.fst.ReverseBytesReader (Lucene 5.2.1).
 
+import { ArrayIndexOutOfBoundsException } from "../../errors.js";
 import { FSTBytesReader } from "./FSTBytesReader.js";
 
 /**
@@ -33,12 +34,17 @@ export class ReverseBytesReader extends FSTBytesReader {
   }
 
   readByte(): number {
-    return this.bytes[this.pos--]!;
+    const v = this.bytes[this.pos];
+    if (v === undefined) {
+      throw new ArrayIndexOutOfBoundsException("Index " + this.pos + " out of bounds for length " + this.bytes.length);
+    }
+    this.pos--;
+    return v;
   }
 
   readBytes(b: Uint8Array, offset: number, len: number): void {
     for (let i = 0; i < len; i++) {
-      b[offset + i] = this.bytes[this.pos--]!;
+      b[offset + i] = this.readByte();
     }
   }
 

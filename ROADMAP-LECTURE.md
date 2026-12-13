@@ -74,7 +74,8 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
   `UndeadNormsProducer`, `Lucene40StoredFieldsFormat/Reader`, `Lucene41StoredFieldsFormat/Reader/IndexReader` ; les 7 codecs `Lucene40`…`Lucene410` sont enregistrés
   (les formats pas encore portés — postings 40/41, normes, doc values, vecteurs — sont des placeholders qui lèvent `UnsupportedOperationException("… not ported yet")`).
   Comparé au Java : segments_N / .si / .fnm / compound / .del de tous les index 4.x (+ 2 862 cas de fichiers corrompus) et stored fields de tous les index 4.x (+ 851 cas corrompus).
-- Suite M6 : postings 4.x (BlockTree 4.0 + Lucene40/41PostingsReader), normes 40/42/49, doc values 40/42/45/49/410, vecteurs 40/42 ; puis lecteur de bout en bout sur les index 4.x.
+- M6c (postings 4.x) : fait. Lucene40BlockTreeTermsReader (versions 0→4, sans Intersect) + FieldReader/SegmentTermsEnum(+Frame)/Stats, Lucene40PostingsFormat/Reader/SkipListReader, Lucene41PostingsFormat/Reader/ForUtil/SkipReader/IntBlockTermState. Validé sur 56 index 4.x (postings4x.json : termes, stats, postings avec tous les flags, advance, seeks, états) + 1 038 cas de fichiers .tim/.tip/.frq/.prx/.doc/.pos/.pay/.cfs corrompus. Corrections au passage : les lecteurs d'octets FST lèvent AIOOBE hors bornes (boucle infinie sinon) et ForUtil lit numBits signé.
+- Suite M6 : normes 40/42/49, doc values 40/42/45/49/410, vecteurs 40/42 ; puis lecteur de bout en bout sur les index 4.x.
 - Suite : M5 (recherche : util.automaton, Terms.intersect, IndexSearcher, Query/Weight/Scorer, similarités), puis M6 (codecs 4.x), M7 (analyse).
 
 ## Hors périmètre pour l'instant
