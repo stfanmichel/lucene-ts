@@ -70,7 +70,11 @@ function termsEnumDump(vc: number, ps: BytesRef[], make: () => TermsEnum): strin
     if (++n > 100000) break;
   }
   c.add("after-end ord=" + te.ord());
-  c.add("totalTermFreq=" + te.totalTermFreq());
+  try {
+    c.add("totalTermFreq=" + te.totalTermFreq());
+  } catch (x) {
+    c.add("totalTermFreq " + ex(x));
+  }
   try {
     te.docFreq();
     c.add("docFreq ok");

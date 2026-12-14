@@ -142,7 +142,7 @@ public class GoldenDocValues {
     long n = 0;
     while ((t = te.next()) != null) { c.add(te.ord() + " " + hexOf(t)); if (++n > 100000) break; }
     c.add("after-end ord=" + te.ord());
-    c.add("totalTermFreq=" + te.totalTermFreq());
+    try { c.add("totalTermFreq=" + te.totalTermFreq()); } catch (Throwable x) { c.add("totalTermFreq " + ex(x)); }
     try { te.docFreq(); c.add("docFreq ok"); } catch (Throwable x) { c.add("docFreq " + ex(x)); }
     try { te.postings(null, null, 0); c.add("postings ok"); } catch (Throwable x) { c.add("postings " + ex(x)); }
     te = f.make();
@@ -300,7 +300,7 @@ public class GoldenDocValues {
       SegmentInfo si = sis.info(s).info;
       if (s > 0) sb.append(',');
       sb.append(GoldenSegments.js(si.name)).append(":");
-      if (!si.getCodec().getName().equals("Lucene50")) sb.append("{\"skipped\":").append(GoldenSegments.js(si.getCodec().getName())).append('}');
+      if (!Boolean.getBoolean("dv.all") && !si.getCodec().getName().equals("Lucene50")) sb.append("{\"skipped\":").append(GoldenSegments.js(si.getCodec().getName())).append('}');
       else sb.append(dumpSegment(dir, si));
     }
     return sb.append('}').toString();
@@ -379,7 +379,7 @@ public class GoldenDocValues {
       if (i > 1) sb.append(',');
       sb.append(GoldenSegments.js(p.getFileName().toString())).append(':');
       try (Directory dir = new NIOFSDirectory(p)) { sb.append(dumpIndex(dir)); }
-      catch (Throwable t) { sb.append("{\"error\":").append(GoldenSegments.js(t.getClass().getSimpleName() + ":" + t.getMessage())).append('}'); }
+      catch (Throwable t) { if (Boolean.getBoolean("dv.trace")) t.printStackTrace(); sb.append("{\"error\":").append(GoldenSegments.js(t.getClass().getSimpleName() + ":" + t.getMessage())).append('}'); }
     }
     System.out.println(sb.append('}'));
   }

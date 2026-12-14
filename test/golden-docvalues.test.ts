@@ -106,6 +106,47 @@ for (const index of Object.keys(golden)) {
   });
 }
 
+// Lucene 4.x indexes (docvalues4x.json: produced by the original 5.2.1 + backward-codecs for every index.4.* fixture,
+// dvupdates.4.8.0 and moreterms.4.0.0). Segments whose format is still a "not ported yet" placeholder are skipped.
+const golden4x: Record<string, any> = JSON.parse(readFileSync(new URL("./golden/docvalues4x.json", import.meta.url), "utf8"));
+
+const tally = { compared: 0, skipped: 0 };
+function isPlaceholder(e: unknown): boolean {
+  return e instanceof Error && e.constructor.name === "UnsupportedOperationException" && /not ported yet/.test(e.message);
+}
+
+for (const index of Object.keys(golden4x)) {
+  test("doc values producer vs Java (4.x): " + index, () => {
+    const dir = FSDirectory.open(root + index);
+    try {
+      const sis = SegmentInfos.readLatestCommit(dir);
+      const expected = golden4x[index];
+      assert.deepEqual(Object.keys(expected), Array.from({ length: sis.size() }, (_, s) => sis.info(s).info.name));
+      for (let s = 0; s < sis.size(); s++) {
+        const si = sis.info(s).info;
+        let got: any;
+        try {
+          got = dumpSegment(dir, si);
+        } catch (e) {
+          if (isPlaceholder(e)) {
+            tally.skipped++;
+            continue;
+          }
+          throw e;
+        }
+        tally.compared++;
+        assert.deepEqual(got, expected[si.name], index + "/" + si.name);
+      }
+    } finally {
+      dir.close();
+    }
+  });
+}
+
+test("doc values 4.x: segments compared vs skipped (placeholders)", () => {
+  console.log("doc values 4.x segments: compared=" + tally.compared + " skipped(not ported)=" + tally.skipped);
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 // Damaged .dvd / .dvm / .cfs files: same outcome (exception class and message) as Java.
 // ---------------------------------------------------------------------------------------------------------------
