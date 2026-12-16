@@ -14,20 +14,51 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// PLACEHOLDER for org.apache.lucene.codecs.lucene42.Lucene42NormsFormat (Lucene 5.2.1, backward-codecs): not ported yet.
+
+// Port of org.apache.lucene.codecs.lucene42.Lucene42NormsFormat (Lucene 5.2.1 backward-codecs).
+// Read side only: normsConsumer (writing) is not ported.
 
 import { UnsupportedOperationException } from "../../errors.js";
-import { NormsFormat } from "../NormsFormat.js";
 import type { SegmentReadState } from "../../index/SegmentReadState.js";
+import { PackedInts } from "../../util/packed/PackedInts.js";
+import { NormsFormat } from "../NormsFormat.js";
 import type { NormsProducer } from "../NormsProducer.js";
+import { UndeadNormsProducer } from "../UndeadNormsProducer.js";
+import { Lucene42NormsProducer } from "./Lucene42NormsProducer.js";
 
-/** @deprecated Only for reading old segments */
+/**
+ * Lucene 4.2 score normalization format.
+ * @deprecated Only for reading old 4.x segments
+ */
 export class Lucene42NormsFormat extends NormsFormat {
-  constructor() {
+  static readonly DATA_CODEC = "Lucene41NormsData";
+  static readonly DATA_EXTENSION = "nvd";
+  static readonly METADATA_CODEC = "Lucene41NormsMetadata";
+  static readonly METADATA_EXTENSION = "nvm";
+
+  readonly acceptableOverheadRatio: number;
+
+  // note: we choose FASTEST here (otherwise our norms are half as big but 15% slower than previous lucene)
+  constructor(acceptableOverheadRatio: number = PackedInts.FASTEST) {
     super();
+    this.acceptableOverheadRatio = acceptableOverheadRatio;
   }
 
-  normsProducer(_state: SegmentReadState): NormsProducer {
-    throw new UnsupportedOperationException("Lucene42NormsFormat: not ported yet");
+  normsConsumer(): never {
+    throw new UnsupportedOperationException("this codec can only be used for reading");
+  }
+
+  normsProducer(state: SegmentReadState): NormsProducer {
+    if (UndeadNormsProducer.isUndeadArmy(state.fieldInfos)) {
+      return UndeadNormsProducer.INSTANCE;
+    } else {
+      return new Lucene42NormsProducer(
+        state,
+        Lucene42NormsFormat.DATA_CODEC,
+        Lucene42NormsFormat.DATA_EXTENSION,
+        Lucene42NormsFormat.METADATA_CODEC,
+        Lucene42NormsFormat.METADATA_EXTENSION,
+      );
+    }
   }
 }

@@ -185,6 +185,12 @@ echo "wrote $ROOT/test/golden/norms.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenNorms corrupt "$IDX"/norms-cfs "$IDX"/norms-nocfs > "$ROOT/test/golden/norms-corrupt.json"
 echo "wrote $ROOT/test/golden/norms-corrupt.json"
 
+# norms of the Lucene 4.x fixtures (Lucene40NormsReader / Lucene42NormsProducer / Lucene49NormsProducer) + damaged files of a sample.
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenNorms dump "$IDX"/index.4.* "$IDX"/dvupdates.4.8.0 "$IDX"/moreterms.4.0.0 > "$ROOT/test/golden/norms4x.json"
+echo "wrote $ROOT/test/golden/norms4x.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenNorms corrupt "$IDX"/index.4.0.0-cfs "$IDX"/index.4.0.0-nocfs "$IDX"/index.4.1.0-nocfs "$IDX"/index.4.2.0-nocfs "$IDX"/index.4.6.1-nocfs "$IDX"/index.4.9.0-nocfs "$IDX"/index.4.10.0-nocfs "$IDX"/index.4.10.0-cfs > "$ROOT/test/golden/norms4x-corrupt.json"
+echo "wrote $ROOT/test/golden/norms4x-corrupt.json"
+
 # doc values (Lucene50DocValuesProducer, PerFieldDocValuesFormat, DocValues, TermsEnums over the dictionaries): two generated
 # indexes covering every numeric / binary / sorted / sortedset / sortednumeric encoding, + core generation of every fixture, + damaged
 # .dvd/.dvm/.cfs files.
@@ -195,6 +201,11 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenDocValues 
 echo "wrote $ROOT/test/golden/docvalues.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenDocValues corrupt "$IDX"/dv-cfs "$IDX"/dv-nocfs "$IDX"/index.5.2.0-cfs > "$ROOT/test/golden/docvalues-corrupt.json"
 echo "wrote $ROOT/test/golden/docvalues-corrupt.json"
+
+# doc values of the Lucene 4.x fixtures (Lucene40DocValuesReader / Lucene42 / Lucene45 / Lucene49 / Lucene410 producers); dv.all makes the
+# harness read every segment, whatever its codec.
+java -ea:org.apache.lucene... -Ddv.all=true -cp "$CP" org.apache.lucene.index.GoldenDocValues dump "$IDX"/index.4.* "$IDX"/dvupdates.4.8.0 "$IDX"/moreterms.4.0.0 > "$ROOT/test/golden/docvalues4x.json"
+echo "wrote $ROOT/test/golden/docvalues4x.json"
 
 # term vectors (CompressingTermVectorsReader / Lucene50TermVectorsFormat): two generated indexes covering terms-only / positions /
 # offsets / positions+offsets / payloads, multi-field docs, multi-chunk segments, + every Lucene50 fixture + damaged .tvd/.tvx/.cfs files.

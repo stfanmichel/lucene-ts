@@ -72,12 +72,14 @@ function dumpSegment(dir: Directory, si: SegmentInfo): any {
       for (let d = 0; d < si.maxDoc(); d++) c.add("" + nv.get(d));
       let head = "";
       for (let d = 0; d < Math.min(20, si.maxDoc()); d++) head += nv.get(d) + " ";
+      // only Accountable instances have a deterministic toString / ram (see GoldenNorms.java)
+      const acc = typeof (nv as unknown as Accountable).ramBytesUsed === "function";
       o.fields[fi.name] = {
-        toString: nv.toString(),
-        ram: (nv as unknown as Accountable).ramBytesUsed(),
+        toString: acc ? nv.toString() : "n/a",
+        ram: acc ? (nv as unknown as Accountable).ramBytesUsed() : -1,
         values: c.result(),
         head,
-        children: (nv as unknown as Accountable).getChildResources().map(res),
+        children: acc ? (nv as unknown as Accountable).getChildResources().map(res) : [],
       };
     }
     o.ram1 = np.ramBytesUsed();
@@ -102,7 +104,12 @@ function dumpSegment(dir: Directory, si: SegmentInfo): any {
   });
 }
 
-for (const index of Object.keys(golden)) {
+// the same producers over the Lucene 4.x fixtures (Lucene40NormsReader / Lucene42NormsProducer / Lucene49NormsProducer)
+const golden4x: Record<string, any> = JSON.parse(readFileSync(new URL("./golden/norms4x.json", import.meta.url), "utf8"));
+const allGolden: Record<string, any> = { ...golden, ...golden4x };
+
+for (const index of Object.keys(allGolden)) {
+  const golden = allGolden;
   test("norms producer vs Java: " + index, () => {
     const dir = FSDirectory.open(root + index);
     try {
@@ -132,7 +139,10 @@ test("every norms encoding is covered by the fixtures", () => {
 // ---------------------------------------------------------------------------------------------------------------
 // Damaged .nvd / .nvm / .cfs files: same outcome (exception class and message) as Java.
 // ---------------------------------------------------------------------------------------------------------------
-const corrupt: Record<string, string> = JSON.parse(readFileSync(new URL("./golden/norms-corrupt.json", import.meta.url), "utf8"));
+const corrupt: Record<string, string> = {
+  ...JSON.parse(readFileSync(new URL("./golden/norms-corrupt.json", import.meta.url), "utf8")),
+  ...JSON.parse(readFileSync(new URL("./golden/norms4x-corrupt.json", import.meta.url), "utf8")),
+};
 
 function touch(path: string, check: boolean): string {
   const dir = FSDirectory.open(path);
@@ -174,8 +184,11 @@ test("damaged norms files vs Java (" + Object.keys(corrupt).length + " cases)", 
       const v = Number(m.substring(1));
       const out = m[0] === "x" ? (() => { data[v]! ^= 0x55; return data; })() : data.subarray(0, v);
       writeFileSync(join(w, file), out);
+      // the compound reader lists its sub-files in HashMap order in Java: compare as sets
+      const sortFiles = (x: string): string =>
+        x.replace(/files: \[([^\]]*)\]/g, (_m, l: string) => "files: [" + l.split(", ").sort().join(", ") + "]");
       const norm = (x: string): string =>
-        x.replace(/\/tmp\/(goldencorrupt|tscorrupt)[A-Za-z0-9]*\/w/g, "TMP")
+        sortFiles(x).replace(/\/tmp\/(goldencorrupt|tscorrupt)[A-Za-z0-9]*\/w/g, "TMP")
           .replace(/EX:ArrayIndexOutOfBoundsException:[^|]*?(?= \|\||$)/g, "EX:ArrayIndexOutOfBoundsException:")
           .replace(/EX:(NullPointerException:Cannot read field[^|]*?|TypeError:Cannot read properties of null[^|]*?)(?= \|\||$)/g, "EX:NPE")
           .replace(/EX:(AssertionError|EOFException):null/g, "EX:$1:");

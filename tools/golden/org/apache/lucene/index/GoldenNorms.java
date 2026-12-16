@@ -121,13 +121,16 @@ public class GoldenNorms {
           org.apache.lucene.index.NumericDocValues nv = np.getNorms(fi);
           GoldenPostings.Crc c = new GoldenPostings.Crc();
           for (int d = 0; d < si.maxDoc(); d++) c.add("" + nv.get(d));
-          sb.append(GoldenSegments.js(fi.name)).append(":{\"toString\":").append(GoldenSegments.js(nv.toString()))
-            .append(",\"ram\":").append(((Accountable) nv).ramBytesUsed()).append(",\"values\":\"").append(c.result()).append("\"");
+          // only Accountable instances (Lucene50 norms, BlockPackedReader...) have a deterministic toString / ram; the anonymous
+          // NumericDocValues of the old (4.x) producers print as ClassName$N@hash
+          boolean acc = nv instanceof Accountable;
+          sb.append(GoldenSegments.js(fi.name)).append(":{\"toString\":").append(GoldenSegments.js(acc ? nv.toString() : "n/a"))
+            .append(",\"ram\":").append(acc ? ((Accountable) nv).ramBytesUsed() : -1).append(",\"values\":\"").append(c.result()).append("\"");
           sb.append(",\"head\":\"");
           for (int d = 0; d < Math.min(20, si.maxDoc()); d++) sb.append(nv.get(d)).append(' ');
           sb.append("\",\"children\":[");
           boolean f2 = true;
-          for (Accountable a : ((Accountable) nv).getChildResources()) { if (!f2) sb.append(','); f2 = false; sb.append(GoldenSegments.js(a.toString() + "|" + a.ramBytesUsed())); }
+          if (acc) for (Accountable a : ((Accountable) nv).getChildResources()) { if (!f2) sb.append(','); f2 = false; sb.append(GoldenSegments.js(a.toString() + "|" + a.ramBytesUsed())); }
           sb.append("]}");
         }
         sb.append("},\"ram1\":").append(np.ramBytesUsed()).append(",\"toString1\":").append(GoldenSegments.js(np.toString()));
@@ -190,7 +193,7 @@ public class GoldenNorms {
       try (java.nio.file.DirectoryStream<Path> ds = java.nio.file.Files.newDirectoryStream(src)) { for (Path p : ds) names.add(p.getFileName().toString()); }
       java.util.Collections.sort(names);
       for (String n : names) {
-        if (!(n.endsWith(".nvd") || n.endsWith(".nvm") || n.endsWith(".cfs"))) continue;
+        if (!(n.endsWith(".nvd") || n.endsWith(".nvm") || n.endsWith(".cfs") || n.endsWith(".cfe"))) continue;
         if (!n.startsWith("_0")) continue;
         long len = src.resolve(n).toFile().length();
         java.util.LinkedHashSet<String> muts = new java.util.LinkedHashSet<>();
