@@ -14,20 +14,47 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// PLACEHOLDER for org.apache.lucene.codecs.lucene42.Lucene42DocValuesFormat (Lucene 5.2.1, backward-codecs): not ported yet.
+
+// Port of org.apache.lucene.codecs.lucene42.Lucene42DocValuesFormat (Lucene 5.2.1 backward-codecs).
+// Read side only: fieldsConsumer (writing) is not ported.
 
 import { UnsupportedOperationException } from "../../errors.js";
-import { DocValuesFormat } from "../DocValuesFormat.js";
 import type { SegmentReadState } from "../../index/SegmentReadState.js";
+import { PackedInts } from "../../util/packed/PackedInts.js";
+import { DocValuesFormat } from "../DocValuesFormat.js";
 import type { DocValuesProducer } from "../DocValuesProducer.js";
+import { Lucene42DocValuesProducer } from "./Lucene42DocValuesProducer.js";
 
-/** @deprecated Only for reading old segments */
+/**
+ * Lucene 4.2 DocValues format.
+ * @deprecated Only for reading old 4.x segments
+ */
 export class Lucene42DocValuesFormat extends DocValuesFormat {
-  constructor() {
+  static readonly MAX_BINARY_FIELD_LENGTH = (1 << 15) - 2;
+
+  static readonly DATA_CODEC = "Lucene42DocValuesData";
+  static readonly DATA_EXTENSION = "dvd";
+  static readonly METADATA_CODEC = "Lucene42DocValuesMetadata";
+  static readonly METADATA_EXTENSION = "dvm";
+
+  readonly acceptableOverheadRatio: number;
+
+  constructor(acceptableOverheadRatio: number = PackedInts.DEFAULT) {
     super("Lucene42");
+    this.acceptableOverheadRatio = acceptableOverheadRatio;
   }
 
-  fieldsProducer(_state: SegmentReadState): DocValuesProducer {
-    throw new UnsupportedOperationException("Lucene42DocValuesFormat: not ported yet");
+  fieldsConsumer(): never {
+    throw new UnsupportedOperationException("this codec can only be used for reading");
+  }
+
+  fieldsProducer(state: SegmentReadState): DocValuesProducer {
+    return new Lucene42DocValuesProducer(
+      state,
+      Lucene42DocValuesFormat.DATA_CODEC,
+      Lucene42DocValuesFormat.DATA_EXTENSION,
+      Lucene42DocValuesFormat.METADATA_CODEC,
+      Lucene42DocValuesFormat.METADATA_EXTENSION,
+    );
   }
 }

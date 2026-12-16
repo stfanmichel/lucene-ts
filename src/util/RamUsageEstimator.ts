@@ -55,6 +55,17 @@ export const RamUsageEstimator = {
   },
 
   /**
+   * sizeOf(Long): the size of the provided Long object, 0 if it is cached by the JVM (-128..127) and its shallow size
+   * (JVM-measured: 24) otherwise.
+   */
+  sizeOfLong(value: bigint): number {
+    if (value >= -128n && value <= 127n) {
+      return 0;
+    }
+    return 24;
+  },
+
+  /**
    * Returns the size in bytes of a primitive array (byte[]: Uint8Array/Int8Array, char[]: Uint16Array,
    * short[]: Int16Array, int[]: Int32Array, float[]: Float32Array, long[]: BigInt64Array, double[]: Float64Array).
    */
