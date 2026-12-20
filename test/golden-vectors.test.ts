@@ -88,7 +88,7 @@ for (const index of Object.keys(golden)) {
       const got: Record<string, any> = {};
       for (let s = 0; s < sis.size(); s++) {
         const si = sis.info(s).info;
-        got[si.name] = si.getCodec()!.getName() !== "Lucene50" ? { skipped: si.getCodec()!.getName() } : dumpSegment(dir, si);
+        got[si.name] = dumpSegment(dir, si);
       }
       assert.deepEqual(Object.keys(got), Object.keys(golden[index]));
       for (const seg of Object.keys(got)) assert.deepEqual(got[seg], golden[index][seg], index + "/" + seg);
@@ -141,10 +141,18 @@ test("damaged term vectors files vs Java (" + Object.keys(corrupt).length + " ca
         x.replace(/\/tmp\/(goldencorrupt|tscorrupt)[A-Za-z0-9]*\/w/g, "TMP")
           .replace(/EX:ArrayIndexOutOfBoundsException:[^|]*?(?= \|\||$)/g, "EX:ArrayIndexOutOfBoundsException:")
           .replace(/EX:(NullPointerException:Cannot read field[^|]*?|TypeError:Cannot read properties of null[^|]*?)(?= \|\||$)/g, "EX:NPE")
-          .replace(/EX:(AssertionError|EOFException):null/g, "EX:$1:");
-      const got = norm(touch(w, false) + " || " + touch(w, true));
+          .replace(/EX:(AssertionError|EOFException):null/g, "EX:$1:")
+          // compound-reader messages list a HashMap-ordered set of files
+          .replace(/files: \[([^\]]*)\]/g, (_m, l: string) => "files: [" + l.split(", ").sort().join(", ") + "]");
+      let got = norm(touch(w, false) + " || " + touch(w, true));
+      let want = norm(corrupt[key]!);
+      // Java heap exhaustion on a huge corrupt array length is JVM-specific: only compare what follows it
+      if (want.startsWith("EX:OutOfMemoryError:")) {
+        want = want.slice(want.indexOf(" || ") + 4);
+        got = got.slice(got.indexOf(" || ") + 4);
+      }
       n++;
-      if (got !== norm(corrupt[key]!)) bad.push(key + "\n  java: " + corrupt[key] + "\n  ts:   " + got);
+      if (got !== want) bad.push(key + "\n  java: " + corrupt[key] + "\n  ts:   " + got);
     }
     assert.equal(bad.length, 0, bad.length + " of " + n + " differ:\n" + bad.slice(0, 8).join("\n"));
   } finally {

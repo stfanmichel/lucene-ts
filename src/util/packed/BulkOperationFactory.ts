@@ -18,7 +18,7 @@
 // BulkOperation.of(format, bitsPerValue) of org.apache.lucene.util.packed.BulkOperation (Lucene 5.2.1), see
 // BulkOperation.ts. All the operations are created lazily and cached (Java builds the whole table at class load).
 
-import { AssertionError } from "../../errors.js";
+import { ArrayIndexOutOfBoundsException, AssertionError } from "../../errors.js";
 import { lassert } from "../assertions.js";
 import type { BulkOperation } from "./BulkOperation.js";
 import { BulkOperationPacked } from "./BulkOperationPacked.js";
@@ -33,9 +33,15 @@ const packedSingleBlockBulkOps: (BulkOperation | undefined)[] = new Array(32).fi
 export function bulkOperationOf(format: PackedIntsFormat, bitsPerValue: number): BulkOperation {
   switch (format) {
     case PackedIntsFormat.PACKED:
-      lassert(() => bitsPerValue >= 1 && bitsPerValue <= 64);
+      // Java indexes packedBulkOps[bitsPerValue - 1] (ArrayIndexOutOfBoundsException for corrupt bitsPerValue values)
+      if (bitsPerValue < 1 || bitsPerValue > 64) {
+        throw new ArrayIndexOutOfBoundsException("Index " + (bitsPerValue - 1) + " out of bounds for length 64");
+      }
       return (packedBulkOps[bitsPerValue - 1] ??= new BulkOperationPacked(bitsPerValue));
     case PackedIntsFormat.PACKED_SINGLE_BLOCK:
+      if (bitsPerValue < 1 || bitsPerValue > 32) {
+        throw new ArrayIndexOutOfBoundsException("Index " + (bitsPerValue - 1) + " out of bounds for length 32");
+      }
       lassert(() => SINGLE_BLOCK_SUPPORTED_BITS_PER_VALUE.includes(bitsPerValue));
       return (packedSingleBlockBulkOps[bitsPerValue - 1] ??= new BulkOperationPackedSingleBlock(bitsPerValue));
     default:

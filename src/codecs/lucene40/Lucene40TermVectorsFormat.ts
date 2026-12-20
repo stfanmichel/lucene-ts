@@ -14,23 +14,29 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// PLACEHOLDER for org.apache.lucene.codecs.lucene40.Lucene40TermVectorsFormat (Lucene 5.2.1, backward-codecs): not ported yet.
 
-import { UnsupportedOperationException } from "../../errors.js";
-import { TermVectorsFormat } from "../TermVectorsFormat.js";
-import type { Directory } from "../../store/Directory.js";
-import type { IOContext } from "../../store/IOContext.js";
+// Port of org.apache.lucene.codecs.lucene40.Lucene40TermVectorsFormat (Lucene 5.2.1 backward-codecs).
+// Read side only: vectorsWriter is not ported.
+
 import type { FieldInfos } from "../../index/FieldInfos.js";
 import type { SegmentInfo } from "../../index/SegmentInfo.js";
+import type { Directory } from "../../store/Directory.js";
+import type { IOContext } from "../../store/IOContext.js";
+import { TermVectorsFormat } from "../TermVectorsFormat.js";
 import type { TermVectorsReader } from "../TermVectorsReader.js";
+import { Lucene40TermVectorsReader } from "./Lucene40TermVectorsReader.js";
 
-/** @deprecated Only for reading old segments */
+/**
+ * Lucene 4.0 Term Vectors format.
+ * @deprecated Only for reading old 4.0 and 4.1 segments
+ */
 export class Lucene40TermVectorsFormat extends TermVectorsFormat {
+  /** Sole constructor. */
   constructor() {
     super();
   }
 
-  vectorsReader(_directory: Directory, _segmentInfo: SegmentInfo, _fieldInfos: FieldInfos, _context: IOContext): TermVectorsReader {
-    throw new UnsupportedOperationException("Lucene40TermVectorsFormat: not ported yet");
+  vectorsReader(directory: Directory, segmentInfo: SegmentInfo, fieldInfos: FieldInfos, context: IOContext): TermVectorsReader {
+    return new Lucene40TermVectorsReader(directory, segmentInfo, fieldInfos, context);
   }
 }

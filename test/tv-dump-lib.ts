@@ -29,8 +29,14 @@ export function dumpPostings(pe: PostingsEnum | null, c: Crc, prefix: string, mi
     try { pe.startOffset(); c.add(prefix + " so-before ok"); } catch (x) { c.add(prefix + " so-before " + ex(x)); }
   }
   for (let i = 0; i < freq; i++) {
-    const p = pe.nextPosition();
-    c.add(prefix + " p" + i + "=" + p + " so=" + pe.startOffset() + " eo=" + pe.endOffset() + " pl=" + h(pe.getPayload()));
+    try {
+      const p = pe.nextPosition();
+      c.add(prefix + " p" + i + "=" + p + " so=" + pe.startOffset() + " eo=" + pe.endOffset() + " pl=" + h(pe.getPayload()));
+    } catch (x) {
+      // Lucene40: AssertionError when the misuse probe above already consumed the only position
+      c.add(prefix + " p" + i + " " + ex(x));
+      break;
+    }
   }
   if (misuse) {
     try { pe.nextPosition(); c.add(prefix + " pos-past ok"); } catch (x) { c.add(prefix + " pos-past " + ex(x)); }

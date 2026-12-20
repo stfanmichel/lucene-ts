@@ -214,7 +214,7 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenVectors ge
 find "$IDX" -name write.lock -delete
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenVectors dump "$IDX"/* > "$ROOT/test/golden/vectors.json"
 echo "wrote $ROOT/test/golden/vectors.json"
-java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenVectors corrupt "$IDX"/tv-cfs "$IDX"/tv-nocfs "$IDX"/index.5.2.0-cfs > "$ROOT/test/golden/vectors-corrupt.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenVectors corrupt "$IDX"/tv-cfs "$IDX"/tv-nocfs "$IDX"/index.5.2.0-cfs "$IDX"/index.4.0.0-cfs "$IDX"/index.4.0.0-nocfs "$IDX"/index.4.1.0-nocfs "$IDX"/index.4.2.0-cfs "$IDX"/index.4.2.0-nocfs "$IDX"/index.4.6.0-nocfs "$IDX"/index.4.10.4-cfs "$IDX"/index.4.10.4-nocfs > "$ROOT/test/golden/vectors-corrupt.json"
 echo "wrote $ROOT/test/golden/vectors-corrupt.json"
 
 # end-to-end SegmentReader on every fixture (stored fields, postings + live docs, norms, doc values incl. generations, vectors).

@@ -157,8 +157,15 @@ public class GoldenVectors {
       try { pe.startOffset(); c.add(prefix + " so-before ok"); } catch (Throwable x) { c.add(prefix + " so-before " + ex(x)); }
     }
     for (int i = 0; i < freq; i++) {
-      int p = pe.nextPosition();
-      c.add(prefix + " p" + i + "=" + p + " so=" + pe.startOffset() + " eo=" + pe.endOffset() + " pl=" + hexOf(pe.getPayload()));
+      try {
+        int p = pe.nextPosition();
+        c.add(prefix + " p" + i + "=" + p + " so=" + pe.startOffset() + " eo=" + pe.endOffset() + " pl=" + hexOf(pe.getPayload()));
+      } catch (Throwable x) {
+        // e.g. Lucene40: assertion when a field stores neither positions nor offsets' arrays
+        if (System.getProperty("tv.trace") != null) System.err.println(prefix + " i=" + i + " freq=" + freq + " " + pe.getClass());
+        c.add(prefix + " p" + i + " " + ex(x));
+        break;
+      }
     }
     if (misuse) {
       try { pe.nextPosition(); c.add(prefix + " pos-past ok"); } catch (Throwable x) { c.add(prefix + " pos-past " + ex(x)); }
@@ -266,8 +273,7 @@ public class GoldenVectors {
       SegmentInfo si = sis.info(s).info;
       if (s > 0) sb.append(',');
       sb.append(GoldenSegments.js(si.name)).append(":");
-      if (!si.getCodec().getName().equals("Lucene50")) sb.append("{\"skipped\":").append(GoldenSegments.js(si.getCodec().getName())).append('}');
-      else sb.append(dumpSegment(dir, si));
+      sb.append(dumpSegment(dir, si));
     }
     return sb.append('}').toString();
   }
@@ -306,7 +312,7 @@ public class GoldenVectors {
       try (java.nio.file.DirectoryStream<Path> ds = java.nio.file.Files.newDirectoryStream(src)) { for (Path p : ds) names.add(p.getFileName().toString()); }
       java.util.Collections.sort(names);
       for (String n : names) {
-        if (!(n.endsWith(".tvd") || n.endsWith(".tvx") || n.endsWith(".cfs"))) continue;
+        if (!(n.endsWith(".tvd") || n.endsWith(".tvx") || n.endsWith(".tvf") || n.endsWith(".cfs") || n.endsWith(".cfe"))) continue;
         if (!n.startsWith("_0")) continue;
         long len = src.resolve(n).toFile().length();
         java.util.LinkedHashSet<String> muts = new java.util.LinkedHashSet<>();
@@ -345,7 +351,7 @@ public class GoldenVectors {
       if (i > 1) sb.append(',');
       sb.append(GoldenSegments.js(p.getFileName().toString())).append(':');
       try (Directory dir = new NIOFSDirectory(p)) { sb.append(dumpIndex(dir)); }
-      catch (Throwable t) { sb.append("{\"error\":").append(GoldenSegments.js(t.getClass().getSimpleName() + ":" + t.getMessage())).append('}'); }
+      catch (Throwable t) { if (System.getProperty("tv.trace") != null) t.printStackTrace(); sb.append("{\"error\":").append(GoldenSegments.js(t.getClass().getSimpleName() + ":" + t.getMessage())).append('}'); }
     }
     System.out.println(sb.append('}'));
   }
