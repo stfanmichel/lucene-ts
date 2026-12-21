@@ -9,6 +9,9 @@ import type { Similarity } from "../src/search/similarities/Similarity.js";
 import { IndexSearcher } from "../src/search/IndexSearcher.js";
 import { MatchAllDocsQuery } from "../src/search/MatchAllDocsQuery.js";
 import type { Query } from "../src/search/Query.js";
+import { BooleanQuery } from "../src/search/BooleanQuery.js";
+import { Occur } from "../src/search/BooleanClause.js";
+import { DocIdSetIterator } from "../src/search/DocIdSetIterator.js";
 import { TermQuery } from "../src/search/TermQuery.js";
 import { TopDocs } from "../src/search/TopDocs.js";
 import { TopScoreDocCollector } from "../src/search/TopScoreDocCollector.js";
@@ -147,6 +150,123 @@ export function searchDump(dir: Directory): Record<string, Record<string, string
         runQuery(s, "missing " + f + ":zzzzzzzz", new TermQuery(new Term(f, "zzzzzzzz")), out);
       }
       runQuery(s, "nofield", new TermQuery(new Term("nofield", "x")), out);
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+function bq(min: number, noCoord: boolean, boost: number, ...cl: Array<Occur | Query>): BooleanQuery {
+  const q = new BooleanQuery(noCoord);
+  for (let i = 0; i < cl.length; i += 2) q.add(cl[i + 1] as Query, cl[i] as Occur);
+  if (min > 0) q.setMinimumNumberShouldMatch(min);
+  if (boost !== 1) q.setBoost(boost);
+  return q;
+}
+
+/** direct Scorer iteration (nextDoc then advance) with and without scores */
+function scan(s: IndexSearcher, key: string, q: Query, out: Map<string, string>): void {
+  for (const needsScores of [true, false]) {
+    out.set(
+      key + " scan" + needsScores,
+      tryOp(() => {
+        const w = s.createNormalizedWeight(q, needsScores);
+        let sb = "";
+        for (const ctx of s.getIndexReader().leaves()) {
+          const sc = w.scorer(ctx, ctx.reader().getLiveDocs());
+          sb += "[" + ctx.docBase + (sc === null ? ":null" : ":");
+          if (sc !== null) {
+            let n = 0;
+            let d: number;
+            while ((d = sc.nextDoc()) !== DocIdSetIterator.NO_MORE_DOCS && n++ < 40) {
+              sb += d + "f" + sc.freq() + "/" + (needsScores ? bits(sc.score()) : "") + " ";
+            }
+            const sc2 = w.scorer(ctx, ctx.reader().getLiveDocs())!;
+            sb += " adv:";
+            let t = 0;
+            n = 0;
+            while (n++ < 40) {
+              d = sc2.advance(t);
+              if (d === DocIdSetIterator.NO_MORE_DOCS) break;
+              sb += d + "/" + (needsScores ? bits(sc2.score()) : "") + " ";
+              t = d + 3;
+            }
+          }
+          sb += "]";
+        }
+        return sb;
+      }),
+    );
+  }
+}
+
+export function boolDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const ts: Term[] = [];
+    let firstField: string | null = null;
+    for (const f of MultiFields.getFields(r)) {
+      if (firstField === null) firstField = f;
+      for (const t of pickTerms(r, f)) if (ts.length < 6) ts.push(t);
+    }
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity(), new BM25Similarity(2.0, 0.3)];
+    const simNames = ["default", "bm25", "bm25b"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      if (ts.length > 0) {
+        const n = ts.length;
+        const A = new TermQuery(ts[0]!), B = new TermQuery(ts[1 % n]!), C = new TermQuery(ts[2 % n]!), D = new TermQuery(ts[3 % n]!);
+        const M = new TermQuery(new Term(firstField!, "zzzzzzzz"));
+        const A3 = new TermQuery(ts[0]!);
+        A3.setBoost(3);
+        const MU = Occur.MUST, SH = Occur.SHOULD, MN = Occur.MUST_NOT, FI = Occur.FILTER;
+        const qs = new Map<string, Query>();
+        qs.set("q01", bq(0, false, 1, SH, A, SH, B));
+        qs.set("q02", bq(0, false, 1, SH, A, SH, B, SH, C));
+        qs.set("q03", bq(0, false, 1, MU, A, MU, B));
+        qs.set("q04", bq(0, false, 1, MU, A, SH, B));
+        qs.set("q05", bq(0, false, 1, MU, A, MN, B));
+        qs.set("q06", bq(0, false, 1, SH, A, SH, B, MN, C));
+        qs.set("q07", bq(0, false, 1, FI, A, SH, B));
+        qs.set("q08", bq(0, false, 1, FI, A, MU, B));
+        qs.set("q09", bq(0, false, 1, MU, A, SH, B, SH, C));
+        qs.set("q10", bq(2, false, 1, SH, A, SH, B, SH, C));
+        qs.set("q11", bq(2, false, 1, SH, A, SH, B, SH, C, SH, D, SH, M));
+        qs.set("q12", bq(3, false, 1, SH, A, SH, B, SH, C, SH, D));
+        qs.set("q13", bq(0, true, 1, SH, A, SH, B));
+        qs.set("q14", bq(1, false, 1, MU, A, SH, B, SH, C));
+        qs.set("q15", bq(1, false, 1, MU, A, SH, B));
+        qs.set("q16", bq(0, false, 1, SH, bq(0, false, 1, SH, A, SH, B), MU, bq(0, false, 2.5, SH, C, SH, M)));
+        qs.set("q17", bq(0, false, 1.7, SH, A, SH, B));
+        qs.set("q18", bq(0, false, 1, MN, A));
+        qs.set("q19", bq(0, false, 1));
+        qs.set("q20", bq(0, false, 1, FI, A));
+        qs.set("q21", bq(0, false, 1, SH, A, SH, A));
+        qs.set("q22", bq(0, false, 1, MU, A, MN, B, MN, C));
+        qs.set("q23", bq(0, false, 1, MU, A, SH, M));
+        qs.set("q24", bq(0, false, 1, MU, M, SH, A));
+        qs.set("q25", bq(0, false, 1, MU, new MatchAllDocsQuery(), MN, A));
+        qs.set("q26", bq(0, true, 1, MU, A, MU, B, SH, C, SH, D));
+        qs.set("q27", bq(0, false, 1, SH, A, SH, B, SH, C, SH, D, MN, M));
+        qs.set("q28", bq(3, false, 1, SH, A, SH, B, SH, C));
+        qs.set("q29", bq(2, false, 1, MU, A, FI, B, SH, C, SH, D));
+        qs.set("q30", bq(0, false, 2, SH, A));
+        qs.set("q31", bq(0, false, 1, SH, A3, SH, B));
+        qs.set("q32", bq(0, false, 1, MU, A, MU, B, MU, C, MN, D));
+        qs.set("q33", bq(2, true, 1, SH, A, SH, B, SH, C, SH, D));
+        qs.set("q34", bq(0, false, 1, MU, bq(0, false, 1, SH, A, SH, B, SH, C), MU, bq(0, false, 1, SH, C, SH, D)));
+        for (const [k, q] of qs) {
+          runQuery(s, k, q, out);
+          scan(s, k, q, out);
+        }
+      }
       res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
     }
   } finally {
