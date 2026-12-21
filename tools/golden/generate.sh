@@ -225,6 +225,8 @@ echo "wrote $ROOT/test/golden/segreader.json"
 # search layer (IndexSearcher / TermQuery / MatchAllDocsQuery / TopScoreDocCollector / DefaultSimilarity / BM25Similarity): scores as float bits,
 # explain, searchAfter, count on every fixture index. NB: must run after every fixture generator above.
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch dump "$IDX"/* > "$ROOT/test/golden/search.json"
+echo "wrote $ROOT/test/golden/search.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch bool "$IDX"/* > "$ROOT/test/golden/search-bool.json"
 echo "wrote $ROOT/test/golden/search-bool.json"
-echo "wrote $ROOT/test/golden/search.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch phrase "$IDX"/* > "$ROOT/test/golden/search-phrase.json"
+echo "wrote $ROOT/test/golden/search-phrase.json"

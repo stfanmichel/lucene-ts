@@ -268,6 +268,131 @@ public class GoldenSearch {
     return sb.append('}').toString();
   }
 
+  static PhraseQuery pq(int slop, float boost, Object... tp) {
+    PhraseQuery q = new PhraseQuery();
+    for (int i = 0; i < tp.length; i += 2) q.add((Term) tp[i], (Integer) tp[i + 1]);
+    if (slop > 0) q.setSlop(slop);
+    if (boost != 1f) q.setBoost(boost);
+    return q;
+  }
+
+  /** runs of consecutive positions found in the first documents of a field (deterministic: terms in order) */
+  static List<List<Term>> runs(IndexReader r, String field) throws Exception {
+    java.util.TreeMap<Integer, java.util.TreeMap<Integer, Term>> byDoc = new java.util.TreeMap<>();
+    Terms terms = MultiFields.getTerms(r, field);
+    List<List<Term>> res = new ArrayList<>();
+    if (terms == null || !terms.hasPositions()) return res;
+    TermsEnum te = terms.iterator();
+    BytesRef b;
+    int n = 0;
+    while ((b = te.next()) != null && n++ < 20000) {
+      PostingsEnum pe = MultiFields.getTermPositionsEnum(r, null, field, b, PostingsEnum.POSITIONS);
+      if (pe == null) continue;
+      Term t = new Term(field, BytesRef.deepCopyOf(b));
+      int d;
+      while ((d = pe.nextDoc()) != DocIdSetIterator.NO_MORE_DOCS && d < 40) {
+        int f = pe.freq();
+        for (int i = 0; i < f; i++) {
+          int pos = pe.nextPosition();
+          byDoc.computeIfAbsent(d, k -> new java.util.TreeMap<>()).putIfAbsent(pos, t);
+        }
+      }
+    }
+    for (java.util.Map.Entry<Integer, java.util.TreeMap<Integer, Term>> e : byDoc.entrySet()) {
+      List<Term> run = new ArrayList<>();
+      int prev = -2;
+      for (java.util.Map.Entry<Integer, Term> pe2 : e.getValue().entrySet()) {
+        if (pe2.getKey() != prev + 1) {
+          if (run.size() >= 3) break;
+          run = new ArrayList<>();
+        }
+        run.add(pe2.getValue());
+        prev = pe2.getKey();
+      }
+      if (run.size() >= 3) {
+        res.add(run);
+        if (res.size() >= 2) break;
+      }
+    }
+    return res;
+  }
+
+  static String phraseDump(Directory dir) throws Exception {
+    if (!DirectoryReader.indexExists(dir)) return "{}";
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    try (DirectoryReader r = DirectoryReader.open(dir)) {
+      java.util.Map<String, Query> qs = new java.util.LinkedHashMap<>();
+      int nf = 0;
+      for (String f : MultiFields.getFields(r)) {
+        Terms ft = MultiFields.getTerms(r, f);
+        List<Term> pt = pickTerms(r, f);
+        if (ft != null && !ft.hasPositions() && pt.size() >= 2) {
+          qs.put("nopos " + f, pq(0, 1f, pt.get(0), 0, pt.get(1), 1));
+        }
+        if (nf >= 2) continue;
+        List<List<Term>> rs = runs(r, f);
+        if (rs.isEmpty()) continue;
+        nf++;
+        qs.put("missing " + f, pq(0, 1f, new Term(f, "zzzzzzzz"), 0, new Term(f, "zzzzzzzy"), 1));
+        qs.put("single " + f, pq(0, 1f, pt.get(0), 0));
+        for (int ri = 0; ri < rs.size(); ri++) {
+          List<Term> ru = rs.get(ri);
+          String k = f + "#" + ri + " ";
+          Term a = ru.get(0), bb = ru.get(1), c = ru.get(2);
+          Term d = ru.size() > 3 ? ru.get(3) : ru.get(0);
+          qs.put(k + "p2", pq(0, 1f, a, 0, bb, 1));
+          qs.put(k + "p3", pq(0, 1f, a, 0, bb, 1, c, 2));
+          qs.put(k + "p4", pq(0, 1f, a, 0, bb, 1, c, 2, d, 3));
+          qs.put(k + "p2^2.5", pq(0, 2.5f, a, 0, bb, 1));
+          qs.put(k + "p2rev", pq(0, 1f, bb, 0, a, 1));
+          qs.put(k + "p2rev~2", pq(2, 1f, bb, 0, a, 1));
+          qs.put(k + "p2rev~5", pq(5, 1f, bb, 0, a, 1));
+          qs.put(k + "p2~1", pq(1, 1f, a, 0, bb, 1));
+          qs.put(k + "p3~1", pq(1, 1f, a, 0, bb, 1, c, 2));
+          qs.put(k + "p3shuf~4", pq(4, 1f, c, 0, a, 1, bb, 2));
+          qs.put(k + "p4~3", pq(3, 1f, a, 0, bb, 1, c, 2, d, 3));
+          qs.put(k + "p4rev~10", pq(10, 1f, d, 0, c, 1, bb, 2, a, 3));
+          qs.put(k + "gap", pq(0, 1f, a, 0, c, 2));
+          qs.put(k + "gap~1", pq(1, 1f, a, 0, c, 3));
+          qs.put(k + "start3", pq(0, 1f, a, 3, bb, 4));
+          qs.put(k + "rpt", pq(0, 1f, a, 0, bb, 1, a, 2));
+          qs.put(k + "rpt~3", pq(3, 1f, a, 0, bb, 1, a, 2));
+          qs.put(k + "rpt2~2", pq(2, 1f, a, 0, a, 1));
+          qs.put(k + "rpt2", pq(0, 1f, a, 0, a, 1));
+          qs.put(k + "rpt3~6", pq(6, 1f, a, 0, bb, 1, a, 2, bb, 3));
+          qs.put(k + "samepos", pq(0, 1f, a, 0, bb, 0));
+          qs.put(k + "samepos~1", pq(1, 1f, a, 0, bb, 0));
+          qs.put(k + "bool", bq(0, false, 1f, BooleanClause.Occur.MUST, pq(0, 1f, a, 0, bb, 1), BooleanClause.Occur.SHOULD, pq(1, 1f, bb, 0, c, 1)));
+        }
+      }
+      qs.put("empty", new PhraseQuery());
+      Similarity[] sims = {new DefaultSimilarity(), new BM25Similarity(), new BM25Similarity(2.0f, 0.3f)};
+      String[] simNames = {"default", "bm25", "bm25b"};
+      for (int si = 0; si < sims.length; si++) {
+        IndexSearcher s = new IndexSearcher(r);
+        s.setSimilarity(sims[si]);
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        out.put("similarity", sims[si].toString());
+        for (java.util.Map.Entry<String, Query> e : qs.entrySet()) {
+          runQuery(s, e.getKey(), e.getValue(), out);
+          scan(s, e.getKey(), e.getValue(), out);
+        }
+        if (!first) sb.append(',');
+        first = false;
+        sb.append(GoldenSegments.js(simNames[si])).append(":{");
+        boolean f2 = true;
+        for (java.util.Map.Entry<String, String> e : out.entrySet()) {
+          if (!f2) sb.append(',');
+          f2 = false;
+          sb.append(GoldenSegments.js(e.getKey())).append(':').append(GoldenSegments.js(sh(e.getValue())));
+        }
+        sb.append('}');
+      }
+    }
+    return sb.append('}').toString();
+  }
+
   public static void main(String[] args) throws Exception {
     StringBuilder sb = new StringBuilder("{");
     for (int i = 1; i < args.length; i++) {
@@ -275,7 +400,7 @@ public class GoldenSearch {
       if (i > 1) sb.append(',');
       sb.append(GoldenSegments.js(p.getFileName().toString())).append(':');
       try (Directory dir = new NIOFSDirectory(p)) {
-        sb.append(args[0].equals("bool") ? boolDump(dir) : searchDump(dir));
+        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : searchDump(dir));
       } catch (Throwable t) {
         sb.append("{\"error\":").append(GoldenSegments.js(ex(t))).append('}');
       }

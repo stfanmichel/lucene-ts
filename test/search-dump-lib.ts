@@ -12,6 +12,8 @@ import type { Query } from "../src/search/Query.js";
 import { BooleanQuery } from "../src/search/BooleanQuery.js";
 import { Occur } from "../src/search/BooleanClause.js";
 import { DocIdSetIterator } from "../src/search/DocIdSetIterator.js";
+import { PhraseQuery } from "../src/search/PhraseQuery.js";
+import { PostingsEnum } from "../src/index/PostingsEnum.js";
 import { TermQuery } from "../src/search/TermQuery.js";
 import { TopDocs } from "../src/search/TopDocs.js";
 import { TopScoreDocCollector } from "../src/search/TopScoreDocCollector.js";
@@ -266,6 +268,127 @@ export function boolDump(dir: Directory): Record<string, Record<string, string>>
           runQuery(s, k, q, out);
           scan(s, k, q, out);
         }
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+function pq(slop: number, boost: number, ...tp: Array<Term | number>): PhraseQuery {
+  const q = new PhraseQuery();
+  for (let i = 0; i < tp.length; i += 2) q.add(tp[i] as Term, tp[i + 1] as number);
+  if (slop > 0) q.setSlop(slop);
+  if (boost !== 1) q.setBoost(boost);
+  return q;
+}
+
+/** runs of consecutive positions found in the first documents of a field (deterministic: terms in order) */
+function runs(r: IndexReader, field: string): Term[][] {
+  const byDoc = new Map<number, Map<number, Term>>();
+  const terms = MultiFields.getTerms(r, field);
+  const res: Term[][] = [];
+  if (terms === null || !terms.hasPositions()) return res;
+  const te = terms.iterator();
+  let b: BytesRef | null;
+  let n = 0;
+  while ((b = te.next()) !== null && n++ < 20000) {
+    const pe = MultiFields.getTermPositionsEnum(r, null, field, b, PostingsEnum.POSITIONS);
+    if (pe === null) continue;
+    const t = new Term(field, BytesRef.deepCopyOf(b));
+    let d: number;
+    while ((d = pe.nextDoc()) !== DocIdSetIterator.NO_MORE_DOCS && d < 40) {
+      const f = pe.freq();
+      for (let i = 0; i < f; i++) {
+        const pos = pe.nextPosition();
+        let m = byDoc.get(d);
+        if (m === undefined) byDoc.set(d, (m = new Map()));
+        if (!m.has(pos)) m.set(pos, t);
+      }
+    }
+  }
+  for (const d of [...byDoc.keys()].sort((x, y) => x - y)) {
+    const m = byDoc.get(d)!;
+    let run: Term[] = [];
+    let prev = -2;
+    for (const pos of [...m.keys()].sort((x, y) => x - y)) {
+      if (pos !== prev + 1) {
+        if (run.length >= 3) break;
+        run = [];
+      }
+      run.push(m.get(pos)!);
+      prev = pos;
+    }
+    if (run.length >= 3) {
+      res.push(run);
+      if (res.length >= 2) break;
+    }
+  }
+  return res;
+}
+
+export function phraseDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const qs = new Map<string, Query>();
+    let nf = 0;
+    for (const f of MultiFields.getFields(r)) {
+      const ft = MultiFields.getTerms(r, f);
+      const pt = pickTerms(r, f);
+      if (ft !== null && !ft.hasPositions() && pt.length >= 2) {
+        qs.set("nopos " + f, pq(0, 1, pt[0]!, 0, pt[1]!, 1));
+      }
+      if (nf >= 2) continue;
+      const rs = runs(r, f);
+      if (rs.length === 0) continue;
+      nf++;
+      qs.set("missing " + f, pq(0, 1, new Term(f, "zzzzzzzz"), 0, new Term(f, "zzzzzzzy"), 1));
+      qs.set("single " + f, pq(0, 1, pt[0]!, 0));
+      for (let ri = 0; ri < rs.length; ri++) {
+        const ru = rs[ri]!;
+        const k = f + "#" + ri + " ";
+        const a = ru[0]!, bb = ru[1]!, c = ru[2]!;
+        const d = ru.length > 3 ? ru[3]! : ru[0]!;
+        qs.set(k + "p2", pq(0, 1, a, 0, bb, 1));
+        qs.set(k + "p3", pq(0, 1, a, 0, bb, 1, c, 2));
+        qs.set(k + "p4", pq(0, 1, a, 0, bb, 1, c, 2, d, 3));
+        qs.set(k + "p2^2.5", pq(0, 2.5, a, 0, bb, 1));
+        qs.set(k + "p2rev", pq(0, 1, bb, 0, a, 1));
+        qs.set(k + "p2rev~2", pq(2, 1, bb, 0, a, 1));
+        qs.set(k + "p2rev~5", pq(5, 1, bb, 0, a, 1));
+        qs.set(k + "p2~1", pq(1, 1, a, 0, bb, 1));
+        qs.set(k + "p3~1", pq(1, 1, a, 0, bb, 1, c, 2));
+        qs.set(k + "p3shuf~4", pq(4, 1, c, 0, a, 1, bb, 2));
+        qs.set(k + "p4~3", pq(3, 1, a, 0, bb, 1, c, 2, d, 3));
+        qs.set(k + "p4rev~10", pq(10, 1, d, 0, c, 1, bb, 2, a, 3));
+        qs.set(k + "gap", pq(0, 1, a, 0, c, 2));
+        qs.set(k + "gap~1", pq(1, 1, a, 0, c, 3));
+        qs.set(k + "start3", pq(0, 1, a, 3, bb, 4));
+        qs.set(k + "rpt", pq(0, 1, a, 0, bb, 1, a, 2));
+        qs.set(k + "rpt~3", pq(3, 1, a, 0, bb, 1, a, 2));
+        qs.set(k + "rpt2~2", pq(2, 1, a, 0, a, 1));
+        qs.set(k + "rpt2", pq(0, 1, a, 0, a, 1));
+        qs.set(k + "rpt3~6", pq(6, 1, a, 0, bb, 1, a, 2, bb, 3));
+        qs.set(k + "samepos", pq(0, 1, a, 0, bb, 0));
+        qs.set(k + "samepos~1", pq(1, 1, a, 0, bb, 0));
+        qs.set(k + "bool", bq(0, false, 1, Occur.MUST, pq(0, 1, a, 0, bb, 1), Occur.SHOULD, pq(1, 1, bb, 0, c, 1)));
+      }
+    }
+    qs.set("empty", new PhraseQuery());
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity(), new BM25Similarity(2.0, 0.3)];
+    const simNames = ["default", "bm25", "bm25b"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      for (const [k, q] of qs) {
+        runQuery(s, k, q, out);
+        scan(s, k, q, out);
       }
       res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
     }
