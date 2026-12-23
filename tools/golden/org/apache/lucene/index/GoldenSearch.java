@@ -12,6 +12,7 @@ import org.apache.lucene.search.similarities.Similarity;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.NIOFSDirectory;
 import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.NumericUtils;
 import org.apache.lucene.util.automaton.Automaton;
 import org.apache.lucene.util.automaton.LevenshteinAutomata;
 import org.apache.lucene.util.automaton.RegExp;
@@ -578,6 +579,106 @@ public class GoldenSearch {
     return sb.append('}').toString();
   }
 
+  static void numQs(java.util.Map<String, Query> qs, java.util.Map<String, String> out, String P, String f, boolean isLong, long[] v) {
+    MultiTermQuery.RewriteMethod SB = MultiTermQuery.SCORING_BOOLEAN_REWRITE, CB = MultiTermQuery.CONSTANT_SCORE_BOOLEAN_REWRITE;
+    MultiTermQuery.RewriteMethod TT = new MultiTermQuery.TopTermsScoringBooleanQueryRewrite(3);
+    // kind 0 = integral (long/int), kind 1 = floating (double/float)
+    for (int kind = 0; kind < 2; kind++) {
+      final int k = kind;
+      String K = P + (isLong ? (k == 0 ? "L" : "D") : (k == 0 ? "I" : "F"));
+      Object[] o = new Object[5];
+      boolean ok = true;
+      for (int i = 0; i < 5; i++) {
+        if (isLong) {
+          if (k == 0) o[i] = Long.valueOf(v[i]);
+          else { double d = NumericUtils.sortableLongToDouble(v[i]); if (Double.isNaN(d) || Double.isInfinite(d)) ok = false; o[i] = Double.valueOf(d); }
+        } else {
+          if (k == 0) o[i] = Integer.valueOf((int) v[i]);
+          else { float d = NumericUtils.sortableIntToFloat((int) v[i]); if (Float.isNaN(d) || Float.isInfinite(d)) ok = false; o[i] = Float.valueOf(d); }
+        }
+      }
+      if (!ok) continue;
+      int[] steps = isLong ? new int[] {16, 4, 8} : new int[] {8, 4, 2};
+      for (int st : steps) {
+        String S = K + st + ":";
+        putQ(qs, out, S + "n01", () -> num(f, isLong, k, st, o[1], o[3], true, true, null, 1f));
+        putQ(qs, out, S + "n02", () -> num(f, isLong, k, st, o[1], o[3], false, false, null, 1f));
+        putQ(qs, out, S + "n03", () -> num(f, isLong, k, st, o[0], null, true, true, null, 1f));
+        putQ(qs, out, S + "n04", () -> num(f, isLong, k, st, null, o[3], true, true, null, 1f));
+        putQ(qs, out, S + "n05", () -> num(f, isLong, k, st, o[2], o[2], true, true, null, 1f));
+        putQ(qs, out, S + "n06", () -> num(f, isLong, k, st, o[2], o[2], false, false, null, 1f));
+        putQ(qs, out, S + "n07", () -> num(f, isLong, k, st, o[3], o[1], true, true, null, 1f));
+        putQ(qs, out, S + "n08", () -> num(f, isLong, k, st, null, null, true, true, null, 1f));
+        putQ(qs, out, S + "n09", () -> num(f, isLong, k, st, o[0], o[4], true, true, null, 2f));
+        putQ(qs, out, S + "n10", () -> num(f, isLong, k, st, o[1], o[3], true, true, SB, 1f));
+        putQ(qs, out, S + "n11", () -> num(f, isLong, k, st, o[1], o[4], false, true, CB, 1f));
+        putQ(qs, out, S + "n12", () -> num(f, isLong, k, st, o[0], o[4], true, true, TT, 1f));
+      }
+      putQ(qs, out, K + "dflt", () -> num(f, isLong, k, -1, o[1], o[3], true, false, null, 1f));
+    }
+  }
+
+  static Query num(String f, boolean isLong, int k, int st, Object mn, Object mx, boolean i1, boolean i2, MultiTermQuery.RewriteMethod rm, float boost) {
+    NumericRangeQuery<?> q;
+    if (isLong && k == 0) q = st < 0 ? NumericRangeQuery.newLongRange(f, (Long) mn, (Long) mx, i1, i2) : NumericRangeQuery.newLongRange(f, st, (Long) mn, (Long) mx, i1, i2);
+    else if (isLong) q = st < 0 ? NumericRangeQuery.newDoubleRange(f, (Double) mn, (Double) mx, i1, i2) : NumericRangeQuery.newDoubleRange(f, st, (Double) mn, (Double) mx, i1, i2);
+    else if (k == 0) q = st < 0 ? NumericRangeQuery.newIntRange(f, (Integer) mn, (Integer) mx, i1, i2) : NumericRangeQuery.newIntRange(f, st, (Integer) mn, (Integer) mx, i1, i2);
+    else q = st < 0 ? NumericRangeQuery.newFloatRange(f, (Float) mn, (Float) mx, i1, i2) : NumericRangeQuery.newFloatRange(f, st, (Float) mn, (Float) mx, i1, i2);
+    return mtq(q, rm, boost);
+  }
+
+  static String numericDump(Directory dir) throws Exception {
+    if (!DirectoryReader.indexExists(dir)) return "{}";
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    try (DirectoryReader r = DirectoryReader.open(dir)) {
+      Similarity[] sims = {new DefaultSimilarity(), new BM25Similarity()};
+      String[] simNames = {"default", "bm25"};
+      for (int si = 0; si < sims.length; si++) {
+        IndexSearcher s = new IndexSearcher(r);
+        s.setSimilarity(sims[si]);
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        out.put("similarity", sims[si].toString());
+        int fi = 0;
+        for (String f : MultiFields.getFields(r)) {
+          Terms terms = MultiFields.getTerms(r, f);
+          if (terms == null) continue;
+          TermsEnum te = terms.iterator();
+          BytesRef b = te.next();
+          if (b == null || b.length == 0) continue;
+          int c0 = b.bytes[b.offset] & 0xff;
+          boolean isLong = c0 == 0x20 && b.length == 11, isInt = c0 == 0x60 && b.length == 6;
+          if (!isLong && !isInt) continue;
+          List<Long> vals = new ArrayList<>();
+          do {
+            if ((b.bytes[b.offset] & 0xff) != c0) break;
+            vals.add(isLong ? NumericUtils.prefixCodedToLong(b) : (long) NumericUtils.prefixCodedToInt(b));
+          } while ((b = te.next()) != null && vals.size() < 20000);
+          int n = vals.size();
+          if (n < 5) continue;
+          long[] v = {vals.get(0), vals.get(n / 4), vals.get(n / 2), vals.get((3 * n) / 4), vals.get(n - 1)};
+          java.util.Map<String, Query> qs = new java.util.LinkedHashMap<>();
+          numQs(qs, out, "f" + (fi++) + ":", f, isLong, v);
+          for (java.util.Map.Entry<String, Query> e : qs.entrySet()) {
+            runQuery(s, e.getKey(), e.getValue(), out);
+            if (si == 0 && e.getKey().contains("n01")) scan(s, e.getKey(), e.getValue(), out);
+          }
+        }
+        if (!first) sb.append(',');
+        first = false;
+        sb.append(GoldenSegments.js(simNames[si])).append(":{");
+        boolean f2 = true;
+        for (java.util.Map.Entry<String, String> e : out.entrySet()) {
+          if (!f2) sb.append(',');
+          f2 = false;
+          sb.append(GoldenSegments.js(e.getKey())).append(':').append(GoldenSegments.js(sh(e.getValue())));
+        }
+        sb.append('}');
+      }
+    }
+    return sb.append('}').toString();
+  }
+
   public static void main(String[] args) throws Exception {
     StringBuilder sb = new StringBuilder("{");
     for (int i = 1; i < args.length; i++) {
@@ -585,7 +686,7 @@ public class GoldenSearch {
       if (i > 1) sb.append(',');
       sb.append(GoldenSegments.js(p.getFileName().toString())).append(':');
       try (Directory dir = new NIOFSDirectory(p)) {
-        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : searchDump(dir));
+        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : args[0].equals("numeric") ? numericDump(dir) : searchDump(dir));
       } catch (Throwable t) {
         sb.append("{\"error\":").append(GoldenSegments.js(ex(t))).append('}');
       }

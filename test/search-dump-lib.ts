@@ -23,6 +23,8 @@ import { BytesRef } from "../src/util/BytesRef.js";
 import { Float } from "../src/util/JavaNumbers.js";
 import { stripResource } from "./dv-dump-lib.js";
 import { crc32 } from "node:zlib";
+import { NumericRangeQuery } from "../src/search/NumericRangeQuery.js";
+import { NumericUtils } from "../src/util/NumericUtils.js";
 import { FuzzyQuery } from "../src/search/FuzzyQuery.js";
 import { MultiTermQuery } from "../src/search/MultiTermQuery.js";
 import { PrefixQuery } from "../src/search/PrefixQuery.js";
@@ -577,6 +579,112 @@ export function multiDump(dir: Directory): Record<string, Record<string, string>
               }
             }
           }
+        }
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+type NumVal = number | bigint;
+
+function num(f: string, isLong: boolean, k: number, st: number, mn: NumVal | null, mx: NumVal | null, i1: boolean, i2: boolean, rm: RewriteMethod | null, boost: number): Query {
+  let q: NumericRangeQuery;
+  const a = st < 0 ? [f] : [f, st];
+  if (isLong && k === 0) q = (NumericRangeQuery.newLongRange as (...x: unknown[]) => NumericRangeQuery)(...a, mn, mx, i1, i2);
+  else if (isLong) q = (NumericRangeQuery.newDoubleRange as (...x: unknown[]) => NumericRangeQuery)(...a, mn, mx, i1, i2);
+  else if (k === 0) q = (NumericRangeQuery.newIntRange as (...x: unknown[]) => NumericRangeQuery)(...a, mn, mx, i1, i2);
+  else q = (NumericRangeQuery.newFloatRange as (...x: unknown[]) => NumericRangeQuery)(...a, mn, mx, i1, i2);
+  return mtq(q, rm, boost);
+}
+
+export function numericDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity()];
+    const simNames = ["default", "bm25"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      let fi = 0;
+      for (const f of MultiFields.getFields(r)) {
+        const terms = MultiFields.getTerms(r, f);
+        if (terms === null) continue;
+        const te = terms.iterator();
+        let b = te.next();
+        if (b === null || b.length === 0) continue;
+        const c0 = b.bytes[b.offset]! & 0xff;
+        const isLong = c0 === 0x20 && b.length === 11;
+        const isInt = c0 === 0x60 && b.length === 6;
+        if (!isLong && !isInt) continue;
+        const vals: bigint[] = [];
+        do {
+          if ((b.bytes[b.offset]! & 0xff) !== c0) break;
+          vals.push(isLong ? NumericUtils.prefixCodedToLong(b) : BigInt(NumericUtils.prefixCodedToInt(b)));
+        } while ((b = te.next()) !== null && vals.length < 20000);
+        const n = vals.length;
+        if (n < 5) continue;
+        const v = [vals[0]!, vals[Math.trunc(n / 4)]!, vals[Math.trunc(n / 2)]!, vals[Math.trunc((3 * n) / 4)]!, vals[n - 1]!];
+        const qs = new Map<string, Query>();
+        const P = "f" + fi++ + ":";
+        const SB = MultiTermQuery.SCORING_BOOLEAN_REWRITE;
+        const CB = MultiTermQuery.CONSTANT_SCORE_BOOLEAN_REWRITE;
+        const TT = new MultiTermQuery.TopTermsScoringBooleanQueryRewrite(3);
+        const putQ = (key: string, sup: () => Query): void => {
+          try {
+            qs.set(key, sup());
+          } catch (t) {
+            out.set(key + " ctor", "EX:" + ex(t));
+          }
+        };
+        for (let k = 0; k < 2; k++) {
+          const K = P + (isLong ? (k === 0 ? "L" : "D") : k === 0 ? "I" : "F");
+          const o: NumVal[] = [];
+          let ok = true;
+          for (let i = 0; i < 5; i++) {
+            if (isLong) {
+              if (k === 0) o.push(v[i]!);
+              else {
+                const d = NumericUtils.sortableLongToDouble(v[i]!);
+                if (Number.isNaN(d) || !Number.isFinite(d)) ok = false;
+                o.push(d);
+              }
+            } else if (k === 0) o.push(Number(v[i]!) | 0);
+            else {
+              const d = NumericUtils.sortableIntToFloat(Number(v[i]!) | 0);
+              if (Number.isNaN(d) || !Number.isFinite(d)) ok = false;
+              o.push(d);
+            }
+          }
+          if (!ok) continue;
+          const steps = isLong ? [16, 4, 8] : [8, 4, 2];
+          for (const st of steps) {
+            const S = K + st + ":";
+            putQ(S + "n01", () => num(f, isLong, k, st, o[1]!, o[3]!, true, true, null, 1));
+            putQ(S + "n02", () => num(f, isLong, k, st, o[1]!, o[3]!, false, false, null, 1));
+            putQ(S + "n03", () => num(f, isLong, k, st, o[0]!, null, true, true, null, 1));
+            putQ(S + "n04", () => num(f, isLong, k, st, null, o[3]!, true, true, null, 1));
+            putQ(S + "n05", () => num(f, isLong, k, st, o[2]!, o[2]!, true, true, null, 1));
+            putQ(S + "n06", () => num(f, isLong, k, st, o[2]!, o[2]!, false, false, null, 1));
+            putQ(S + "n07", () => num(f, isLong, k, st, o[3]!, o[1]!, true, true, null, 1));
+            putQ(S + "n08", () => num(f, isLong, k, st, null, null, true, true, null, 1));
+            putQ(S + "n09", () => num(f, isLong, k, st, o[0]!, o[4]!, true, true, null, 2));
+            putQ(S + "n10", () => num(f, isLong, k, st, o[1]!, o[3]!, true, true, SB, 1));
+            putQ(S + "n11", () => num(f, isLong, k, st, o[1]!, o[4]!, false, true, CB, 1));
+            putQ(S + "n12", () => num(f, isLong, k, st, o[0]!, o[4]!, true, true, TT, 1));
+          }
+          putQ(K + "dflt", () => num(f, isLong, k, -1, o[1]!, o[3]!, true, false, null, 1));
+        }
+        for (const [key, q] of qs) {
+          runQuery(s, key, q, out);
+          if (si === 0 && key.includes("n01")) scan(s, key, q, out);
         }
       }
       res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));

@@ -232,3 +232,5 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch phr
 echo "wrote $ROOT/test/golden/search-phrase.json"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch multi "$IDX"/* > "$ROOT/test/golden/search-multi.json"
 echo "wrote $ROOT/test/golden/search-multi.json"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch numeric "$IDX"/* > "$ROOT/test/golden/search-numeric.json"
+echo "wrote $ROOT/test/golden/search-numeric.json"
