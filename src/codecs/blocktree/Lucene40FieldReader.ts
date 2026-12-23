@@ -16,11 +16,10 @@
  */
 
 // Port of org.apache.lucene.codecs.blocktree.Lucene40FieldReader (Lucene 5.2.1 backward-codecs).
-// Deviations: numbers instead of longs; intersect() needs util.automaton (CompiledAutomaton / IntersectTermsEnum),
-// which is not ported yet, so it throws UnsupportedOperationException; BASE_RAM_BYTES_USED is the value measured on
+// Deviations: numbers instead of longs; intersect() is the generic Terms.intersect (AutomatonTermsEnum over iterator()) instead of the BlockTree IntersectTermsEnum optimisation (same terms);
+// BASE_RAM_BYTES_USED is the value measured on
 // the JVM (shallowSizeOfInstance(Lucene40FieldReader) = 88, 3 x BytesRef = 3 x 24).
 
-import { UnsupportedOperationException } from "../../errors.js";
 import type { FieldInfo } from "../../index/FieldInfo.js";
 import { IndexOptions } from "../../index/IndexOptions.js";
 import { Terms } from "../../index/Terms.js";
@@ -157,10 +156,6 @@ export class Lucene40FieldReader extends Terms implements Accountable {
 
   getDocCount(): number {
     return this.docCount;
-  }
-
-  override intersect(_compiled: unknown, _startTerm: BytesRef | null): TermsEnum {
-    throw new UnsupportedOperationException("BlockTree IntersectTermsEnum needs util.automaton (not ported yet)");
   }
 
   ramBytesUsed(): number {

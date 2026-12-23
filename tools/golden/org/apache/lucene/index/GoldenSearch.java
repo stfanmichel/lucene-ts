@@ -12,6 +12,9 @@ import org.apache.lucene.search.similarities.Similarity;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.NIOFSDirectory;
 import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.automaton.Automaton;
+import org.apache.lucene.util.automaton.LevenshteinAutomata;
+import org.apache.lucene.util.automaton.RegExp;
 
 /**
  * dump DIR... : what the ORIGINAL IndexSearcher returns for a family of queries on every index (scores as float bits).
@@ -393,6 +396,188 @@ public class GoldenSearch {
     return sb.append('}').toString();
   }
 
+  interface QSup { Query get() throws Exception; }
+
+  /** the term text when the bytes are strict UTF-8, else null */
+  static String cleanText(BytesRef b) {
+    try {
+      return java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+          .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+          .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+          .decode(java.nio.ByteBuffer.wrap(b.bytes, b.offset, b.length)).toString();
+    } catch (java.nio.charset.CharacterCodingException e) {
+      return null;
+    }
+  }
+
+  static String cpPrefix(String s, int n) {
+    int cps = s.codePointCount(0, s.length());
+    return s.substring(0, s.offsetByCodePoints(0, Math.min(n, cps)));
+  }
+
+  static String cpSuffix(String s, int n) {
+    int cps = s.codePointCount(0, s.length());
+    return s.substring(s.offsetByCodePoints(0, cps - Math.min(n, cps)));
+  }
+
+  static String rep(String x, int n) { StringBuilder b = new StringBuilder(); for (int i = 0; i < n; i++) b.append(x); return b.toString(); }
+
+  static int cpLen(String s) { return s.codePointCount(0, s.length()); }
+
+  /** first two code points swapped (a typo) */
+  static String swap2(String s) {
+    int[] cp = s.codePoints().toArray();
+    if (cp.length >= 2) { int t = cp[0]; cp[0] = cp[1]; cp[1] = t; }
+    return new String(cp, 0, cp.length);
+  }
+
+  static MultiTermQuery mtq(MultiTermQuery q, MultiTermQuery.RewriteMethod rm, float boost) {
+    if (rm != null) q.setRewriteMethod(rm);
+    if (boost != 1f) q.setBoost(boost);
+    return q;
+  }
+
+  static void putQ(java.util.Map<String, Query> qs, java.util.Map<String, String> out, String key, QSup sup) {
+    try { qs.put(key, sup.get()); } catch (Throwable t) { out.put(key + " ctor", "EX:" + ex(t)); }
+  }
+
+  static String multiDump(Directory dir) throws Exception {
+    if (!DirectoryReader.indexExists(dir)) return "{}";
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    try (DirectoryReader r = DirectoryReader.open(dir)) {
+      List<String> fields = new ArrayList<>();
+      for (String f : MultiFields.getFields(r)) if (fields.size() < 2) fields.add(f);
+      Similarity[] sims = {new DefaultSimilarity(), new BM25Similarity()};
+      String[] simNames = {"default", "bm25"};
+      for (int si = 0; si < sims.length; si++) {
+        IndexSearcher s = new IndexSearcher(r);
+        s.setSimilarity(sims[si]);
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        out.put("similarity", sims[si].toString());
+        for (int fi = 0; fi < fields.size(); fi++) {
+          final String f = fields.get(fi);
+          final String P = "f" + fi + ":";
+          List<BytesRef> bs = new ArrayList<>();
+          List<String> ss = new ArrayList<>();
+          Terms terms = MultiFields.getTerms(r, f);
+          if (terms != null) {
+            TermsEnum te = terms.iterator();
+            BytesRef b;
+            int seen = 0;
+            while ((b = te.next()) != null && seen++ < 5000) {
+              String txt = cleanText(b);
+              if (txt != null) { bs.add(BytesRef.deepCopyOf(b)); ss.add(txt); }
+            }
+          }
+          int n = ss.size();
+          if (n < 3) continue;
+          int[] ix = {0, n / 4, n / 2, (3 * n) / 4, n - 1};
+          final BytesRef b0 = bs.get(ix[0]), b1 = bs.get(ix[1]), bm = bs.get(ix[2]), b3 = bs.get(ix[3]), bl = bs.get(ix[4]);
+          final String s0 = ss.get(ix[0]), s1 = ss.get(ix[1]), sm = ss.get(ix[2]), s3 = ss.get(ix[3]), sl = ss.get(ix[4]);
+          MultiTermQuery.RewriteMethod SB = MultiTermQuery.SCORING_BOOLEAN_REWRITE, CB = MultiTermQuery.CONSTANT_SCORE_BOOLEAN_REWRITE;
+          MultiTermQuery.RewriteMethod TT = new MultiTermQuery.TopTermsScoringBooleanQueryRewrite(4);
+          MultiTermQuery.RewriteMethod TO = new MultiTermQuery.TopTermsBoostOnlyBooleanQueryRewrite(3);
+          MultiTermQuery.RewriteMethod BL = new MultiTermQuery.TopTermsBlendedFreqScoringRewrite(5);
+          java.util.Map<String, Query> qs = new java.util.LinkedHashMap<>();
+          putQ(qs, out, P + "r01", () -> mtq(new TermRangeQuery(f, b0, bm, true, true), null, 1f));
+          putQ(qs, out, P + "r02", () -> mtq(new TermRangeQuery(f, b1, b3, false, false), null, 1f));
+          putQ(qs, out, P + "r03", () -> mtq(new TermRangeQuery(f, bm, null, true, true), null, 1f));
+          putQ(qs, out, P + "r04", () -> mtq(new TermRangeQuery(f, null, b1, true, true), null, 1f));
+          putQ(qs, out, P + "r05", () -> mtq(new TermRangeQuery(f, b0, bl, true, false), SB, 1f));
+          putQ(qs, out, P + "r06", () -> mtq(new TermRangeQuery(f, b1, b3, true, true), CB, 1f));
+          putQ(qs, out, P + "r07", () -> mtq(new TermRangeQuery(f, bm, bm, true, true), null, 1f));
+          putQ(qs, out, P + "r08", () -> mtq(new TermRangeQuery(f, b0, b3, true, true), null, 2.5f));
+          putQ(qs, out, P + "r09", () -> mtq(new TermRangeQuery(f, b0, bl, true, true), TT, 1f));
+          putQ(qs, out, P + "r10", () -> mtq(new TermRangeQuery(f, b0, bl, true, true), TO, 1f));
+          putQ(qs, out, P + "r11", () -> mtq(new TermRangeQuery(f, b3, b1, true, true), null, 1f));
+          putQ(qs, out, P + "r12", () -> mtq(new TermRangeQuery(f, null, null, true, true), null, 1f));
+          putQ(qs, out, P + "p01", () -> mtq(new PrefixQuery(new Term(f, cpPrefix(sm, 1))), null, 1f));
+          putQ(qs, out, P + "p02", () -> mtq(new PrefixQuery(new Term(f, cpPrefix(s1, 2))), null, 1f));
+          putQ(qs, out, P + "p03", () -> mtq(new PrefixQuery(new Term(f, cpPrefix(s3, 3))), SB, 1f));
+          putQ(qs, out, P + "p04", () -> mtq(new PrefixQuery(new Term(f, s0)), null, 1f));
+          putQ(qs, out, P + "p05", () -> mtq(new PrefixQuery(new Term(f, "zzzzzzzz")), null, 1f));
+          putQ(qs, out, P + "p06", () -> mtq(new PrefixQuery(new Term(f, "")), null, 1f));
+          putQ(qs, out, P + "p07", () -> mtq(new PrefixQuery(new Term(f, cpPrefix(sl, 2))), CB, 1f));
+          putQ(qs, out, P + "p08", () -> mtq(new PrefixQuery(new Term(f, cpPrefix(sm, 1))), BL, 1f));
+          putQ(qs, out, P + "p09", () -> mtq(new PrefixQuery(new Term(f, cpPrefix(s1, 1))), null, 3f));
+          putQ(qs, out, P + "w01", () -> mtq(new WildcardQuery(new Term(f, cpPrefix(s1, 2) + "*")), null, 1f));
+          putQ(qs, out, P + "w02", () -> mtq(new WildcardQuery(new Term(f, "*" + cpSuffix(sm, 2))), null, 1f));
+          putQ(qs, out, P + "w03", () -> mtq(new WildcardQuery(new Term(f, cpPrefix(s3, 1) + rep("?", Math.max(0, cpLen(s3) - 1)))), null, 1f));
+          putQ(qs, out, P + "w04", () -> mtq(new WildcardQuery(new Term(f, "*" + cpSuffix(cpPrefix(sl, 3), 2) + "*")), null, 1f));
+          putQ(qs, out, P + "w05", () -> mtq(new WildcardQuery(new Term(f, "?" + cpSuffix(s0, Math.max(0, cpLen(s0) - 1)))), null, 1f));
+          putQ(qs, out, P + "w06", () -> mtq(new WildcardQuery(new Term(f, "*")), null, 1f));
+          putQ(qs, out, P + "w07", () -> mtq(new WildcardQuery(new Term(f, "\\*")), null, 1f));
+          putQ(qs, out, P + "w08", () -> mtq(new WildcardQuery(new Term(f, cpPrefix(sm, 1) + "*" + cpSuffix(sm, 1))), SB, 1f));
+          putQ(qs, out, P + "w09", () -> mtq(new WildcardQuery(new Term(f, cpPrefix(s1, 1) + "*")), CB, 1f));
+          putQ(qs, out, P + "w10", () -> mtq(new WildcardQuery(new Term(f, sm)), null, 1f));
+          putQ(qs, out, P + "x01", () -> mtq(new RegexpQuery(new Term(f, cpPrefix(sm, 1) + ".*")), null, 1f));
+          putQ(qs, out, P + "x02", () -> mtq(new RegexpQuery(new Term(f, "(" + cpPrefix(s0, 1) + "|" + cpPrefix(sl, 1) + ").*")), null, 1f));
+          putQ(qs, out, P + "x03", () -> mtq(new RegexpQuery(new Term(f, "[a-m].*")), null, 1f));
+          putQ(qs, out, P + "x04", () -> mtq(new RegexpQuery(new Term(f, ".*" + cpSuffix(s1, 1) + "?")), null, 1f));
+          putQ(qs, out, P + "x05", () -> mtq(new RegexpQuery(new Term(f, cpPrefix(s3, 1) + "[a-z]{2,4}")), null, 1f));
+          putQ(qs, out, P + "x06", () -> mtq(new RegexpQuery(new Term(f, "~(" + cpPrefix(sm, 2) + ".*)")), null, 1f));
+          putQ(qs, out, P + "x07", () -> mtq(new RegexpQuery(new Term(f, cpPrefix(s1, 1) + "[a-z]+")), SB, 1f));
+          putQ(qs, out, P + "x08", () -> mtq(new RegexpQuery(new Term(f, "(")), null, 1f));
+          putQ(qs, out, P + "x09", () -> mtq(new RegexpQuery(new Term(f, "[a-z0-9]+(a|e)")), CB, 1f));
+          putQ(qs, out, P + "x10", () -> mtq(new RegexpQuery(new Term(f, "<1-30>")), null, 1f));
+          putQ(qs, out, P + "x11", () -> mtq(new RegexpQuery(new Term(f, ".*[0-9].*&.*[a-z].*")), null, 1f));
+          putQ(qs, out, P + "x12", () -> mtq(new RegexpQuery(new Term(f, "")), null, 1f));
+          putQ(qs, out, P + "z01", () -> mtq(new FuzzyQuery(new Term(f, sm), 1), null, 1f));
+          putQ(qs, out, P + "z02", () -> mtq(new FuzzyQuery(new Term(f, sm), 2), null, 1f));
+          putQ(qs, out, P + "z03", () -> mtq(new FuzzyQuery(new Term(f, s1), 2, 1), null, 1f));
+          putQ(qs, out, P + "z04", () -> mtq(new FuzzyQuery(new Term(f, s3), 1, 2, 50, false), null, 1f));
+          putQ(qs, out, P + "z05", () -> mtq(new FuzzyQuery(new Term(f, sm), 0), null, 1f));
+          putQ(qs, out, P + "z06", () -> mtq(new FuzzyQuery(new Term(f, swap2(sm)), 1), null, 1f));
+          putQ(qs, out, P + "z07", () -> mtq(new FuzzyQuery(new Term(f, swap2(sm)), 1, 0, 50, false), null, 1f));
+          putQ(qs, out, P + "z08", () -> mtq(new FuzzyQuery(new Term(f, cpPrefix(sm, Math.max(1, cpLen(sm) - 1))), 2), null, 1f));
+          putQ(qs, out, P + "z09", () -> mtq(new FuzzyQuery(new Term(f, sm), 1), SB, 1f));
+          putQ(qs, out, P + "z10", () -> mtq(new FuzzyQuery(new Term(f, sm), 2, 0, 3, true), null, 1f));
+          putQ(qs, out, P + "z11", () -> mtq(new FuzzyQuery(new Term(f, sm), 2), CB, 1f));
+          putQ(qs, out, P + "z12", () -> mtq(new FuzzyQuery(new Term(f, sl), 2, 0, 1, true), null, 1f));
+          putQ(qs, out, P + "z13", () -> mtq(new FuzzyQuery(new Term(f, "zzzzzzzzz"), 2), null, 1f));
+          putQ(qs, out, P + "z14", () -> mtq(new FuzzyQuery(new Term(f, sm), 2, 1000), null, 1f));
+          putQ(qs, out, P + "z15", () -> mtq(new FuzzyQuery(new Term(f, s1), 1), TO, 1f));
+          for (java.util.Map.Entry<String, Query> e : qs.entrySet()) {
+            runQuery(s, e.getKey(), e.getValue(), out);
+            if (si == 0) scan(s, e.getKey(), e.getValue(), out);
+          }
+          if (si == 0) {
+            // the automata themselves (state numbering depends on determinize / minimize)
+            String[] res = {cpPrefix(sm, 1) + ".*", "(" + cpPrefix(s0, 1) + "|" + cpPrefix(sl, 1) + ").*", "[a-m].*", ".*" + cpSuffix(s1, 1) + "?", cpPrefix(s3, 1) + "[a-z]{2,4}", "~(" + cpPrefix(sm, 2) + ".*)", "[a-z0-9]+(a|e)", "<1-30>", ".*[0-9].*&.*[a-z].*", "(ab|cd)*e+", "a{3,}", "[^a-c]x?"};
+            for (int i = 0; i < res.length; i++) {
+              final String re = res[i];
+              out.put(P + "auto-re" + i, tryOp(() -> new RegExp(re).toAutomaton().toDot()));
+            }
+            for (String w : new String[] {sm, s1, s3}) {
+              for (int d = 0; d <= 2; d++) {
+                for (boolean tr : new boolean[] {true, false}) {
+                  final int dd = d;
+                  final String ww = w;
+                  out.put(P + "auto-lev" + cpLen(w) + "-" + d + (tr ? "t" : "n") + "-" + Integer.toHexString(w.hashCode()), tryOp(() -> {
+                    Automaton a = new LevenshteinAutomata(ww, tr).toAutomaton(dd, dd == 1 ? "p" : "");
+                    return a == null ? "null" : a.toDot();
+                  }));
+                }
+              }
+            }
+          }
+        }
+        if (!first) sb.append(',');
+        first = false;
+        sb.append(GoldenSegments.js(simNames[si])).append(":{");
+        boolean f2 = true;
+        for (java.util.Map.Entry<String, String> e : out.entrySet()) {
+          if (!f2) sb.append(',');
+          f2 = false;
+          sb.append(GoldenSegments.js(e.getKey())).append(':').append(GoldenSegments.js(sh(e.getValue())));
+        }
+        sb.append('}');
+      }
+    }
+    return sb.append('}').toString();
+  }
+
   public static void main(String[] args) throws Exception {
     StringBuilder sb = new StringBuilder("{");
     for (int i = 1; i < args.length; i++) {
@@ -400,7 +585,7 @@ public class GoldenSearch {
       if (i > 1) sb.append(',');
       sb.append(GoldenSegments.js(p.getFileName().toString())).append(':');
       try (Directory dir = new NIOFSDirectory(p)) {
-        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : searchDump(dir));
+        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : searchDump(dir));
       } catch (Throwable t) {
         sb.append("{\"error\":").append(GoldenSegments.js(ex(t))).append('}');
       }

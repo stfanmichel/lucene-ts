@@ -23,6 +23,16 @@ import { BytesRef } from "../src/util/BytesRef.js";
 import { Float } from "../src/util/JavaNumbers.js";
 import { stripResource } from "./dv-dump-lib.js";
 import { crc32 } from "node:zlib";
+import { FuzzyQuery } from "../src/search/FuzzyQuery.js";
+import { MultiTermQuery } from "../src/search/MultiTermQuery.js";
+import { PrefixQuery } from "../src/search/PrefixQuery.js";
+import { RegexpQuery } from "../src/search/RegexpQuery.js";
+import { TermRangeQuery } from "../src/search/TermRangeQuery.js";
+import { WildcardQuery } from "../src/search/WildcardQuery.js";
+import { LevenshteinAutomata } from "../src/util/automaton/LevenshteinAutomata.js";
+import { RegExp as LuceneRegExp } from "../src/util/automaton/RegExp.js";
+import { javaStringHashCode } from "../src/util/JavaNumbers.js";
+import type { RewriteMethod } from "../src/search/RewriteMethod.js";
 
 const FULL = process.env["SEARCH_FULL"] !== undefined;
 
@@ -389,6 +399,185 @@ export function phraseDump(dir: Directory): Record<string, Record<string, string
       for (const [k, q] of qs) {
         runQuery(s, k, q, out);
         scan(s, k, q, out);
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** the term text when the bytes are strict UTF-8, else null */
+function cleanText(b: BytesRef): string | null {
+  try {
+    return strictUtf8.decode(b.bytes.subarray(b.offset, b.offset + b.length));
+  } catch {
+    return null;
+  }
+}
+
+const cps = (s: string): string[] => Array.from(s);
+const cpPrefix = (s: string, n: number): string => cps(s).slice(0, n).join("");
+const cpSuffix = (s: string, n: number): string => {
+  const a = cps(s);
+  return a.slice(a.length - Math.min(n, a.length)).join("");
+};
+const cpLen = (s: string): number => cps(s).length;
+const rep = (x: string, n: number): string => x.repeat(Math.max(0, n));
+
+/** first two code points swapped (a typo) */
+function swap2(s: string): string {
+  const a = cps(s);
+  if (a.length >= 2) {
+    const t = a[0]!;
+    a[0] = a[1]!;
+    a[1] = t;
+  }
+  return a.join("");
+}
+
+function mtq<Q extends MultiTermQuery>(q: Q, rm: RewriteMethod | null, boost: number): Q {
+  if (rm !== null) q.setRewriteMethod(rm);
+  if (boost !== 1) q.setBoost(boost);
+  return q;
+}
+
+export function multiDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const fields: string[] = [];
+    for (const f of MultiFields.getFields(r)) if (fields.length < 2) fields.push(f);
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity()];
+    const simNames = ["default", "bm25"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      for (let fi = 0; fi < fields.length; fi++) {
+        const f = fields[fi]!;
+        const P = "f" + fi + ":";
+        const bs: BytesRef[] = [];
+        const ss: string[] = [];
+        const terms = MultiFields.getTerms(r, f);
+        if (terms !== null) {
+          const te = terms.iterator();
+          let b: BytesRef | null;
+          let seen = 0;
+          while ((b = te.next()) !== null && seen++ < 5000) {
+            const txt = cleanText(b);
+            if (txt !== null) {
+              bs.push(BytesRef.deepCopyOf(b));
+              ss.push(txt);
+            }
+          }
+        }
+        const n = ss.length;
+        if (n < 3) continue;
+        const ix = [0, Math.trunc(n / 4), Math.trunc(n / 2), Math.trunc((3 * n) / 4), n - 1];
+        const [b0, b1, bm, b3, bl] = ix.map((i) => bs[i]!) as [BytesRef, BytesRef, BytesRef, BytesRef, BytesRef];
+        const [s0, s1, sm, s3, sl] = ix.map((i) => ss[i]!) as [string, string, string, string, string];
+        const SB = MultiTermQuery.SCORING_BOOLEAN_REWRITE;
+        const CB = MultiTermQuery.CONSTANT_SCORE_BOOLEAN_REWRITE;
+        const TT = new MultiTermQuery.TopTermsScoringBooleanQueryRewrite(4);
+        const TO = new MultiTermQuery.TopTermsBoostOnlyBooleanQueryRewrite(3);
+        const BL = new MultiTermQuery.TopTermsBlendedFreqScoringRewrite(5);
+        const qs = new Map<string, Query>();
+        const putQ = (key: string, sup: () => Query): void => {
+          try {
+            qs.set(key, sup());
+          } catch (t) {
+            out.set(key + " ctor", "EX:" + ex(t));
+          }
+        };
+        const T = (text: string): Term => new Term(f, text);
+        putQ(P + "r01", () => mtq(new TermRangeQuery(f, b0, bm, true, true), null, 1));
+        putQ(P + "r02", () => mtq(new TermRangeQuery(f, b1, b3, false, false), null, 1));
+        putQ(P + "r03", () => mtq(new TermRangeQuery(f, bm, null, true, true), null, 1));
+        putQ(P + "r04", () => mtq(new TermRangeQuery(f, null, b1, true, true), null, 1));
+        putQ(P + "r05", () => mtq(new TermRangeQuery(f, b0, bl, true, false), SB, 1));
+        putQ(P + "r06", () => mtq(new TermRangeQuery(f, b1, b3, true, true), CB, 1));
+        putQ(P + "r07", () => mtq(new TermRangeQuery(f, bm, bm, true, true), null, 1));
+        putQ(P + "r08", () => mtq(new TermRangeQuery(f, b0, b3, true, true), null, 2.5));
+        putQ(P + "r09", () => mtq(new TermRangeQuery(f, b0, bl, true, true), TT, 1));
+        putQ(P + "r10", () => mtq(new TermRangeQuery(f, b0, bl, true, true), TO, 1));
+        putQ(P + "r11", () => mtq(new TermRangeQuery(f, b3, b1, true, true), null, 1));
+        putQ(P + "r12", () => mtq(new TermRangeQuery(f, null, null, true, true), null, 1));
+        putQ(P + "p01", () => mtq(new PrefixQuery(T(cpPrefix(sm, 1))), null, 1));
+        putQ(P + "p02", () => mtq(new PrefixQuery(T(cpPrefix(s1, 2))), null, 1));
+        putQ(P + "p03", () => mtq(new PrefixQuery(T(cpPrefix(s3, 3))), SB, 1));
+        putQ(P + "p04", () => mtq(new PrefixQuery(T(s0)), null, 1));
+        putQ(P + "p05", () => mtq(new PrefixQuery(T("zzzzzzzz")), null, 1));
+        putQ(P + "p06", () => mtq(new PrefixQuery(T("")), null, 1));
+        putQ(P + "p07", () => mtq(new PrefixQuery(T(cpPrefix(sl, 2))), CB, 1));
+        putQ(P + "p08", () => mtq(new PrefixQuery(T(cpPrefix(sm, 1))), BL, 1));
+        putQ(P + "p09", () => mtq(new PrefixQuery(T(cpPrefix(s1, 1))), null, 3));
+        putQ(P + "w01", () => mtq(new WildcardQuery(T(cpPrefix(s1, 2) + "*")), null, 1));
+        putQ(P + "w02", () => mtq(new WildcardQuery(T("*" + cpSuffix(sm, 2))), null, 1));
+        putQ(P + "w03", () => mtq(new WildcardQuery(T(cpPrefix(s3, 1) + rep("?", cpLen(s3) - 1))), null, 1));
+        putQ(P + "w04", () => mtq(new WildcardQuery(T("*" + cpSuffix(cpPrefix(sl, 3), 2) + "*")), null, 1));
+        putQ(P + "w05", () => mtq(new WildcardQuery(T("?" + cpSuffix(s0, Math.max(0, cpLen(s0) - 1)))), null, 1));
+        putQ(P + "w06", () => mtq(new WildcardQuery(T("*")), null, 1));
+        putQ(P + "w07", () => mtq(new WildcardQuery(T("\\*")), null, 1));
+        putQ(P + "w08", () => mtq(new WildcardQuery(T(cpPrefix(sm, 1) + "*" + cpSuffix(sm, 1))), SB, 1));
+        putQ(P + "w09", () => mtq(new WildcardQuery(T(cpPrefix(s1, 1) + "*")), CB, 1));
+        putQ(P + "w10", () => mtq(new WildcardQuery(T(sm)), null, 1));
+        putQ(P + "x01", () => mtq(new RegexpQuery(T(cpPrefix(sm, 1) + ".*")), null, 1));
+        putQ(P + "x02", () => mtq(new RegexpQuery(T("(" + cpPrefix(s0, 1) + "|" + cpPrefix(sl, 1) + ").*")), null, 1));
+        putQ(P + "x03", () => mtq(new RegexpQuery(T("[a-m].*")), null, 1));
+        putQ(P + "x04", () => mtq(new RegexpQuery(T(".*" + cpSuffix(s1, 1) + "?")), null, 1));
+        putQ(P + "x05", () => mtq(new RegexpQuery(T(cpPrefix(s3, 1) + "[a-z]{2,4}")), null, 1));
+        putQ(P + "x06", () => mtq(new RegexpQuery(T("~(" + cpPrefix(sm, 2) + ".*)")), null, 1));
+        putQ(P + "x07", () => mtq(new RegexpQuery(T(cpPrefix(s1, 1) + "[a-z]+")), SB, 1));
+        putQ(P + "x08", () => mtq(new RegexpQuery(T("(")), null, 1));
+        putQ(P + "x09", () => mtq(new RegexpQuery(T("[a-z0-9]+(a|e)")), CB, 1));
+        putQ(P + "x10", () => mtq(new RegexpQuery(T("<1-30>")), null, 1));
+        putQ(P + "x11", () => mtq(new RegexpQuery(T(".*[0-9].*&.*[a-z].*")), null, 1));
+        putQ(P + "x12", () => mtq(new RegexpQuery(T("")), null, 1));
+        putQ(P + "z01", () => mtq(new FuzzyQuery(T(sm), 1), null, 1));
+        putQ(P + "z02", () => mtq(new FuzzyQuery(T(sm), 2), null, 1));
+        putQ(P + "z03", () => mtq(new FuzzyQuery(T(s1), 2, 1), null, 1));
+        putQ(P + "z04", () => mtq(new FuzzyQuery(T(s3), 1, 2, 50, false), null, 1));
+        putQ(P + "z05", () => mtq(new FuzzyQuery(T(sm), 0), null, 1));
+        putQ(P + "z06", () => mtq(new FuzzyQuery(T(swap2(sm)), 1), null, 1));
+        putQ(P + "z07", () => mtq(new FuzzyQuery(T(swap2(sm)), 1, 0, 50, false), null, 1));
+        putQ(P + "z08", () => mtq(new FuzzyQuery(T(cpPrefix(sm, Math.max(1, cpLen(sm) - 1))), 2), null, 1));
+        putQ(P + "z09", () => mtq(new FuzzyQuery(T(sm), 1), SB, 1));
+        putQ(P + "z10", () => mtq(new FuzzyQuery(T(sm), 2, 0, 3, true), null, 1));
+        putQ(P + "z11", () => mtq(new FuzzyQuery(T(sm), 2), CB, 1));
+        putQ(P + "z12", () => mtq(new FuzzyQuery(T(sl), 2, 0, 1, true), null, 1));
+        putQ(P + "z13", () => mtq(new FuzzyQuery(T("zzzzzzzzz"), 2), null, 1));
+        putQ(P + "z14", () => mtq(new FuzzyQuery(T(sm), 2, 1000), null, 1));
+        putQ(P + "z15", () => mtq(new FuzzyQuery(T(s1), 1), TO, 1));
+        for (const [k, q] of qs) {
+          runQuery(s, k, q, out);
+          if (si === 0) scan(s, k, q, out);
+        }
+        if (si === 0) {
+          const res = [cpPrefix(sm, 1) + ".*", "(" + cpPrefix(s0, 1) + "|" + cpPrefix(sl, 1) + ").*", "[a-m].*", ".*" + cpSuffix(s1, 1) + "?", cpPrefix(s3, 1) + "[a-z]{2,4}", "~(" + cpPrefix(sm, 2) + ".*)", "[a-z0-9]+(a|e)", "<1-30>", ".*[0-9].*&.*[a-z].*", "(ab|cd)*e+", "a{3,}", "[^a-c]x?"];
+          for (let i = 0; i < res.length; i++) {
+            const re = res[i]!;
+            out.set(P + "auto-re" + i, tryOp(() => new LuceneRegExp(re).toAutomaton().toDot()));
+          }
+          for (const w of [sm, s1, s3]) {
+            for (let d = 0; d <= 2; d++) {
+              for (const tr of [true, false]) {
+                out.set(
+                  P + "auto-lev" + cpLen(w) + "-" + d + (tr ? "t" : "n") + "-" + (javaStringHashCode(w) >>> 0).toString(16),
+                  tryOp(() => {
+                    const a = new LevenshteinAutomata(w, tr).toAutomaton(d, d === 1 ? "p" : "");
+                    return a === null ? "null" : a.toDot();
+                  }),
+                );
+              }
+            }
+          }
+        }
       }
       res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
     }

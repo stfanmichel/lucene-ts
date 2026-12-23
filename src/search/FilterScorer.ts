@@ -30,7 +30,8 @@ export abstract class FilterScorer extends Scorer {
   /** Create a new FilterScorer with a specific weight */
   constructor(in_: Scorer, weight: Weight);
   constructor(in_: Scorer, weight?: Weight) {
-    super(weight === undefined ? in_.getWeight() : weight);
+    // Java reads the protected field in.weight (FakeScorer.getWeight() throws)
+    super(weight === undefined ? (in_ as unknown as { weight: Weight }).weight : weight);
     this.in_ = in_;
   }
 

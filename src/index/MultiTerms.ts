@@ -16,9 +16,9 @@
  */
 
 // Port of org.apache.lucene.index.MultiTerms (Lucene 5.2.1).
-// Deviation: intersect(CompiledAutomaton, BytesRef) forwards to the sub-terms (which throw until util.automaton is ported).
 
 import type { BytesRef } from "../util/BytesRef.js";
+import type { CompiledAutomaton } from "../util/automaton/CompiledAutomaton.js";
 import { lassert } from "../util/assertions.js";
 import { MultiTermsEnum, TermsEnumIndex } from "./MultiTermsEnum.js";
 import type { ReaderSlice } from "./ReaderSlice.js";
@@ -71,7 +71,7 @@ export class MultiTerms extends Terms {
     return this.subSlices;
   }
 
-  override intersect(compiled: unknown, startTerm: BytesRef | null): TermsEnum {
+  override intersect(compiled: CompiledAutomaton, startTerm: BytesRef | null): TermsEnum {
     const termsEnums: TermsEnumIndex[] = [];
     for (let i = 0; i < this.subs.length; i++) {
       const termsEnum = this.subs[i].intersect(compiled, startTerm);

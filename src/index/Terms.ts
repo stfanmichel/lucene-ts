@@ -16,12 +16,13 @@
  */
 
 // Port of org.apache.lucene.index.Terms (Lucene 5.2.1).
-// Deviations: sizes/sums are numbers (they never exceed 2^53); intersect(CompiledAutomaton, BytesRef) needs
-// util.automaton (AutomatonTermsEnum), which is not ported yet: it throws UnsupportedOperationException until then.
+// Deviations: sizes/sums are numbers (they never exceed 2^53).
 
-import { UnsupportedOperationException } from "../errors.js";
+import { IllegalArgumentException, UnsupportedOperationException } from "../errors.js";
 import { BytesRef } from "../util/BytesRef.js";
 import { BytesRefBuilder } from "../util/BytesRefBuilder.js";
+import { AUTOMATON_TYPE, type CompiledAutomaton } from "../util/automaton/CompiledAutomaton.js";
+import { AutomatonTermsEnum } from "./AutomatonTermsEnum.js";
 import { TermsEnum, TermsEnumSeekStatus } from "./TermsEnum.js";
 
 /**
@@ -39,8 +40,24 @@ export abstract class Terms {
    * Returns a TermsEnum that iterates over all terms and documents that are accepted by the provided
    * CompiledAutomaton. NOT PORTED YET (util.automaton).
    */
-  intersect(_compiled: unknown, _startTerm: BytesRef | null): TermsEnum {
-    throw new UnsupportedOperationException("Terms.intersect needs util.automaton (not ported yet)");
+  intersect(compiled: CompiledAutomaton, startTerm: BytesRef | null): TermsEnum {
+    // TODO: eventually we could support seekCeil/Exact on the returned enum, instead of only being able to seek at the start
+    const termsEnum = this.iterator();
+    if (compiled.type !== AUTOMATON_TYPE.NORMAL) {
+      throw new IllegalArgumentException("please use CompiledAutomaton.getTermsEnum instead");
+    }
+    if (startTerm === null) {
+      return new AutomatonTermsEnum(termsEnum, compiled);
+    } else {
+      return new (class extends AutomatonTermsEnum {
+        protected override nextSeekTerm(term: BytesRef | null): BytesRef | null {
+          if (term === null) {
+            term = startTerm;
+          }
+          return super.nextSeekTerm(term);
+        }
+      })(termsEnum, compiled);
+    }
   }
 
   /** Returns the number of terms for this field, or -1 if this measure isn't stored by the codec. */
