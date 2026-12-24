@@ -397,6 +397,92 @@ public class GoldenSearch {
     return sb.append('}').toString();
   }
 
+  static Term[] T(Term... t) { return t; }
+
+  static MultiPhraseQuery mp(int slop, float boost, Object... tp) {
+    MultiPhraseQuery q = new MultiPhraseQuery();
+    for (int i = 0; i < tp.length; i += 2) q.add((Term[]) tp[i], (Integer) tp[i + 1]);
+    if (slop > 0) q.setSlop(slop);
+    if (boost != 1f) q.setBoost(boost);
+    return q;
+  }
+
+  static String mphraseDump(Directory dir) throws Exception {
+    if (!DirectoryReader.indexExists(dir)) return "{}";
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    try (DirectoryReader r = DirectoryReader.open(dir)) {
+      java.util.Map<String, Query> qs = new java.util.LinkedHashMap<>();
+      int nf = 0;
+      for (String f : MultiFields.getFields(r)) {
+        Terms ft = MultiFields.getTerms(r, f);
+        List<Term> pt = pickTerms(r, f);
+        if (ft != null && !ft.hasPositions() && pt.size() >= 2) {
+          qs.put("nopos " + f, mp(0, 1f, T(pt.get(0)), 0, T(pt.get(1)), 1));
+        }
+        if (nf >= 2) continue;
+        List<List<Term>> rs = runs(r, f);
+        if (rs.isEmpty()) continue;
+        nf++;
+        Term z = new Term(f, "zzzzzzzz");
+        qs.put("missing " + f, mp(0, 1f, T(z), 0, T(new Term(f, "zzzzzzzy")), 1));
+        qs.put("single " + f, mp(0, 1f, T(pt.get(0)), 0));
+        qs.put("single2 " + f, mp(0, 1f, T(pt.get(0), pt.get(pt.size() - 1)), 0));
+        for (int ri = 0; ri < rs.size(); ri++) {
+          List<Term> ru = rs.get(ri);
+          String k = f + "#" + ri + " ";
+          Term a = ru.get(0), bb = ru.get(1), c = ru.get(2);
+          Term d = ru.size() > 3 ? ru.get(3) : ru.get(0);
+          for (int sl : new int[] {0, 1, 2, 5}) {
+            String K = k + "~" + sl + " ";
+            qs.put(K + "plain2", mp(sl, 1f, T(a), 0, T(bb), 1));
+            qs.put(K + "plain3", mp(sl, 1f, T(a), 0, T(bb), 1, T(c), 2));
+            qs.put(K + "u1", mp(sl, 1f, T(a, c), 0, T(bb), 1));
+            qs.put(K + "u2", mp(sl, 1f, T(a), 0, T(bb, c), 1));
+            qs.put(K + "u12", mp(sl, 1f, T(a, d), 0, T(bb, c), 1));
+            qs.put(K + "u123", mp(sl, 1f, T(a, d), 0, T(bb, c), 1, T(c, a, bb), 2));
+            qs.put(K + "miss1", mp(sl, 1f, T(a, z), 0, T(bb), 1));
+            qs.put(K + "miss2", mp(sl, 1f, T(z), 0, T(bb), 1));
+            qs.put(K + "rep", mp(sl, 1f, T(a, bb), 0, T(a, bb), 1));
+            qs.put(K + "rep3", mp(sl, 1f, T(a, bb), 0, T(a, bb), 1, T(a, bb), 2));
+            qs.put(K + "gap", mp(sl, 1f, T(a), 0, T(c, d), 2));
+            qs.put(K + "gap2", mp(sl, 1f, T(a, bb), 1, T(c, d), 4));
+            qs.put(K + "samepos", mp(sl, 1f, T(a), 0, T(bb, c), 0));
+            qs.put(K + "rev", mp(sl, 1f, T(bb, c), 0, T(a, d), 1));
+            qs.put(K + "dup", mp(sl, 1f, T(a, a), 0, T(bb, bb), 1));
+          }
+          qs.put(k + "u12^2.5", mp(0, 2.5f, T(a, d), 0, T(bb, c), 1));
+          qs.put(k + "u12~3^2.5", mp(3, 2.5f, T(a, d), 0, T(bb, c), 1));
+          qs.put(k + "bool", bq(0, false, 1f, BooleanClause.Occur.MUST, mp(0, 1f, T(a, c), 0, T(bb, d), 1), BooleanClause.Occur.SHOULD, mp(1, 1f, T(bb), 0, T(c, a), 1)));
+        }
+      }
+      qs.put("empty", new MultiPhraseQuery());
+      Similarity[] sims = {new DefaultSimilarity(), new BM25Similarity(), new BM25Similarity(2.0f, 0.3f)};
+      String[] simNames = {"default", "bm25", "bm25b"};
+      for (int si = 0; si < sims.length; si++) {
+        IndexSearcher s = new IndexSearcher(r);
+        s.setSimilarity(sims[si]);
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        out.put("similarity", sims[si].toString());
+        for (java.util.Map.Entry<String, Query> e : qs.entrySet()) {
+          runQuery(s, e.getKey(), e.getValue(), out);
+          scan(s, e.getKey(), e.getValue(), out);
+        }
+        if (!first) sb.append(',');
+        first = false;
+        sb.append(GoldenSegments.js(simNames[si])).append(":{");
+        boolean f2 = true;
+        for (java.util.Map.Entry<String, String> e : out.entrySet()) {
+          if (!f2) sb.append(',');
+          f2 = false;
+          sb.append(GoldenSegments.js(e.getKey())).append(':').append(GoldenSegments.js(sh(e.getValue())));
+        }
+        sb.append('}');
+      }
+    }
+    return sb.append('}').toString();
+  }
+
   interface QSup { Query get() throws Exception; }
 
   /** the term text when the bytes are strict UTF-8, else null */
@@ -679,6 +765,167 @@ public class GoldenSearch {
     return sb.append('}').toString();
   }
 
+  static String fv(Object o) {
+    if (o == null) return "null";
+    if (o instanceof Long) return "L" + o;
+    if (o instanceof Integer) return "I" + o;
+    if (o instanceof Float) return "F" + bits((Float) o);
+    if (o instanceof Double) return "D" + Long.toHexString(Double.doubleToLongBits((Double) o));
+    if (o instanceof BytesRef) { BytesRef b = (BytesRef) o; StringBuilder sb = new StringBuilder("B"); for (int i = 0; i < b.length; i++) sb.append(String.format("%02x", b.bytes[b.offset + i] & 0xff)); return sb.toString(); }
+    return o.getClass().getSimpleName() + ":" + o;
+  }
+
+  static String fhits(TopDocs td) {
+    StringBuilder sb = new StringBuilder("total=" + td.totalHits + " max=" + bits(td.getMaxScore()) + " class=" + td.getClass().getSimpleName() + " hits=[");
+    for (int i = 0; i < td.scoreDocs.length; i++) {
+      if (i > 0) sb.append(',');
+      ScoreDoc sd = td.scoreDocs[i];
+      sb.append(sd.doc).append(':').append(bits(sd.score));
+      if (sd instanceof FieldDoc) {
+        sb.append('{');
+        Object[] f = ((FieldDoc) sd).fields;
+        if (f != null) for (int j = 0; j < f.length; j++) { if (j > 0) sb.append(';'); sb.append(fv(f[j])); }
+        sb.append('}');
+      }
+    }
+    sb.append(']');
+    if (td instanceof TopFieldDocs) {
+      sb.append(" sort=");
+      for (SortField sf : ((TopFieldDocs) td).fields) sb.append(sf).append('|');
+    }
+    return sb.toString();
+  }
+
+  static void runSort(IndexSearcher s, String key, Query q, Sort sort, java.util.Map<String, String> out) {
+    out.put(key + " sort", sort.toString() + " needsScores=" + sort.needsScores());
+    out.put(key + " top5", tryOp(() -> fhits(s.search(q, 5, sort))));
+    out.put(key + " top5scores", tryOp(() -> fhits(s.search(q, 5, sort, true, true))));
+    out.put(key + " top5docscores", tryOp(() -> fhits(s.search(q, 5, sort, true, false))));
+    out.put(key + " top5max", tryOp(() -> fhits(s.search(q, 5, sort, false, true))));
+    out.put(key + " top1000", tryOp(() -> fhits(s.search(q, 1000, sort))));
+    out.put(key + " page2", tryOp(() -> {
+      TopDocs td = s.search(q, 3, sort);
+      if (td.scoreDocs.length == 0) return "none";
+      return fhits(s.searchAfter(td.scoreDocs[td.scoreDocs.length - 1], q, 4, sort));
+    }));
+    out.put(key + " page2scores", tryOp(() -> {
+      TopDocs td = s.search(q, 3, sort, true, true);
+      if (td.scoreDocs.length == 0) return "none";
+      return fhits(s.searchAfter(td.scoreDocs[td.scoreDocs.length - 1], q, 4, sort, true, true));
+    }));
+    out.put(key + " page3", tryOp(() -> {
+      TopDocs td = s.search(q, 3, sort);
+      if (td.scoreDocs.length < 3) return "none";
+      TopDocs p2 = s.searchAfter(td.scoreDocs[2], q, 3, sort);
+      if (p2.scoreDocs.length == 0) return "none";
+      return fhits(s.searchAfter(p2.scoreDocs[p2.scoreDocs.length - 1], q, 3, sort, true, false));
+    }));
+    out.put(key + " collector", tryOp(() -> {
+      TopFieldCollector c = TopFieldCollector.create(sort, 5, true, true, true);
+      s.search(q, c);
+      TopFieldCollector c2 = TopFieldCollector.create(sort, 5, false, false, false);
+      s.search(q, c2);
+      return fhits(c.topDocs()) + " nofill=" + fhits(c2.topDocs()) + " page2=" + fhits(c.topDocs(2, 2));
+    }));
+  }
+
+  static String sortDump(Directory dir) throws Exception {
+    if (!DirectoryReader.indexExists(dir)) return "{}";
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    try (DirectoryReader r = DirectoryReader.open(dir)) {
+      // doc values fields (consistent type over all segments)
+      java.util.Map<String, DocValuesType> dvs = new java.util.TreeMap<>();
+      java.util.Set<String> bad = new java.util.HashSet<>();
+      for (LeafReaderContext ctx : r.leaves()) {
+        for (FieldInfo fi : ctx.reader().getFieldInfos()) {
+          if (fi.getDocValuesType() == DocValuesType.NONE) continue;
+          DocValuesType old = dvs.put(fi.name, fi.getDocValuesType());
+          if (old != null && old != fi.getDocValuesType()) bad.add(fi.name);
+        }
+      }
+      for (String b : bad) dvs.remove(b);
+      String textField = null;
+      for (String f : MultiFields.getFields(r)) { textField = f; break; }
+      Similarity[] sims = {new DefaultSimilarity(), new BM25Similarity()};
+      String[] simNames = {"default", "bm25"};
+      for (int si = 0; si < sims.length; si++) {
+        IndexSearcher s = new IndexSearcher(r);
+        s.setSimilarity(sims[si]);
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        out.put("similarity", sims[si].toString());
+        out.put("dvfields", dvs.toString());
+        List<Query> queries = new ArrayList<>();
+        queries.add(new MatchAllDocsQuery());
+        if (textField != null) {
+          List<Term> ts = pickTerms(r, textField);
+          if (!ts.isEmpty()) queries.add(new TermQuery(ts.get(ts.size() / 2)));
+          if (ts.size() >= 2) queries.add(bq(0, false, 1f, BooleanClause.Occur.SHOULD, new TermQuery(ts.get(0)), BooleanClause.Occur.SHOULD, new TermQuery(ts.get(ts.size() - 1))));
+        }
+        int qi = 0;
+        for (Query q : queries) {
+          String Q = "q" + (qi++) + ":";
+          runSort(s, Q + "relevance", q, Sort.RELEVANCE, out);
+          runSort(s, Q + "indexorder", q, Sort.INDEXORDER, out);
+          runSort(s, Q + "scoreThenDoc", q, new Sort(SortField.FIELD_SCORE, SortField.FIELD_DOC), out);
+          runSort(s, Q + "docRev", q, new Sort(new SortField(null, SortField.Type.DOC, true)), out);
+          int fi = 0;
+          for (java.util.Map.Entry<String, DocValuesType> e : dvs.entrySet()) {
+            if (fi >= 3) break;
+            final String f = e.getKey();
+            String F = Q + "f" + (fi++) + ":";
+            switch (e.getValue()) {
+              case NUMERIC:
+                for (SortField.Type t : new SortField.Type[] {SortField.Type.LONG, SortField.Type.INT, SortField.Type.DOUBLE, SortField.Type.FLOAT}) {
+                  String T = F + t + ":";
+                  runSort(s, T + "asc", q, new Sort(new SortField(f, t)), out);
+                  runSort(s, T + "desc", q, new Sort(new SortField(f, t, true)), out);
+                  SortField mv = new SortField(f, t);
+                  mv.setMissingValue(t == SortField.Type.LONG ? (Object) Long.valueOf(Long.MAX_VALUE) : t == SortField.Type.INT ? (Object) Integer.valueOf(Integer.MIN_VALUE) : t == SortField.Type.FLOAT ? (Object) Float.valueOf(1.5f) : (Object) Double.valueOf(-2.5));
+                  runSort(s, T + "missing", q, new Sort(mv), out);
+                  runSort(s, T + "multi", q, new Sort(new SortField(f, t, true), SortField.FIELD_DOC), out);
+                  runSort(s, T + "scoreFirst", q, new Sort(SortField.FIELD_SCORE, new SortField(f, t)), out);
+                }
+                break;
+              case SORTED:
+              case BINARY:
+                for (SortField.Type t : new SortField.Type[] {SortField.Type.STRING, SortField.Type.STRING_VAL}) {
+                  if (t == SortField.Type.STRING && e.getValue() != DocValuesType.SORTED) {
+                    runSort(s, F + t + ":asc", q, new Sort(new SortField(f, t)), out);
+                    continue;
+                  }
+                  String T = F + t + ":";
+                  runSort(s, T + "asc", q, new Sort(new SortField(f, t)), out);
+                  runSort(s, T + "desc", q, new Sort(new SortField(f, t, true)), out);
+                  SortField mv = new SortField(f, t);
+                  mv.setMissingValue(SortField.STRING_LAST);
+                  runSort(s, T + "last", q, new Sort(mv), out);
+                  runSort(s, T + "multi", q, new Sort(new SortField(f, t), SortField.FIELD_DOC), out);
+                  runSort(s, T + "descScore", q, new Sort(new SortField(f, t, true), SortField.FIELD_SCORE), out);
+                }
+                break;
+              default:
+                runSort(s, F + "wrongtype", q, new Sort(new SortField(f, SortField.Type.STRING)), out);
+            }
+          }
+          runSort(s, Q + "nofield", q, new Sort(new SortField("nonexistent_field", SortField.Type.LONG)), out);
+          runSort(s, Q + "nofieldstr", q, new Sort(new SortField("nonexistent_field", SortField.Type.STRING)), out);
+        }
+        if (!first) sb.append(',');
+        first = false;
+        sb.append(GoldenSegments.js(simNames[si])).append(":{");
+        boolean f2 = true;
+        for (java.util.Map.Entry<String, String> e : out.entrySet()) {
+          if (!f2) sb.append(',');
+          f2 = false;
+          sb.append(GoldenSegments.js(e.getKey())).append(':').append(GoldenSegments.js(sh(e.getValue())));
+        }
+        sb.append('}');
+      }
+    }
+    return sb.append('}').toString();
+  }
+
   public static void main(String[] args) throws Exception {
     StringBuilder sb = new StringBuilder("{");
     for (int i = 1; i < args.length; i++) {
@@ -686,7 +933,7 @@ public class GoldenSearch {
       if (i > 1) sb.append(',');
       sb.append(GoldenSegments.js(p.getFileName().toString())).append(':');
       try (Directory dir = new NIOFSDirectory(p)) {
-        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : args[0].equals("numeric") ? numericDump(dir) : searchDump(dir));
+        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : args[0].equals("numeric") ? numericDump(dir) : args[0].equals("sort") ? sortDump(dir) : args[0].equals("mphrase") ? mphraseDump(dir) : searchDump(dir));
       } catch (Throwable t) {
         sb.append("{\"error\":").append(GoldenSegments.js(ex(t))).append('}');
       }

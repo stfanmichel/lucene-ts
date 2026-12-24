@@ -13,6 +13,7 @@ import { BooleanQuery } from "../src/search/BooleanQuery.js";
 import { Occur } from "../src/search/BooleanClause.js";
 import { DocIdSetIterator } from "../src/search/DocIdSetIterator.js";
 import { PhraseQuery } from "../src/search/PhraseQuery.js";
+import { MultiPhraseQuery } from "../src/search/MultiPhraseQuery.js";
 import { PostingsEnum } from "../src/index/PostingsEnum.js";
 import { TermQuery } from "../src/search/TermQuery.js";
 import { TopDocs } from "../src/search/TopDocs.js";
@@ -21,6 +22,13 @@ import { TotalHitCountCollector } from "../src/search/TotalHitCountCollector.js"
 import type { Directory } from "../src/store/Directory.js";
 import { BytesRef } from "../src/util/BytesRef.js";
 import { Float } from "../src/util/JavaNumbers.js";
+import { DocValuesType } from "../src/index/DocValuesType.js";
+import { FieldDoc } from "../src/search/FieldDoc.js";
+import { Sort } from "../src/search/Sort.js";
+import { SortField, SortFieldType } from "../src/search/SortField.js";
+import { TopFieldCollector } from "../src/search/TopFieldCollector.js";
+import { TopFieldDocs } from "../src/search/TopDocs.js";
+import { Double } from "../src/util/JavaNumbers.js";
 import { stripResource } from "./dv-dump-lib.js";
 import { crc32 } from "node:zlib";
 import { NumericRangeQuery } from "../src/search/NumericRangeQuery.js";
@@ -410,6 +418,85 @@ export function phraseDump(dir: Directory): Record<string, Record<string, string
   return res;
 }
 
+const T = (...t: Term[]): Term[] => t;
+
+function mp(slop: number, boost: number, ...tp: Array<Term[] | number>): MultiPhraseQuery {
+  const q = new MultiPhraseQuery();
+  for (let i = 0; i < tp.length; i += 2) q.add(tp[i] as Term[], tp[i + 1] as number);
+  if (slop > 0) q.setSlop(slop);
+  if (boost !== 1) q.setBoost(boost);
+  return q;
+}
+
+export function mphraseDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const qs = new Map<string, Query>();
+    let nf = 0;
+    for (const f of MultiFields.getFields(r)) {
+      const ft = MultiFields.getTerms(r, f);
+      const pt = pickTerms(r, f);
+      if (ft !== null && !ft.hasPositions() && pt.length >= 2) {
+        qs.set("nopos " + f, mp(0, 1, T(pt[0]!), 0, T(pt[1]!), 1));
+      }
+      if (nf >= 2) continue;
+      const rs = runs(r, f);
+      if (rs.length === 0) continue;
+      nf++;
+      const z = new Term(f, "zzzzzzzz");
+      qs.set("missing " + f, mp(0, 1, T(z), 0, T(new Term(f, "zzzzzzzy")), 1));
+      qs.set("single " + f, mp(0, 1, T(pt[0]!), 0));
+      qs.set("single2 " + f, mp(0, 1, T(pt[0]!, pt[pt.length - 1]!), 0));
+      for (let ri = 0; ri < rs.length; ri++) {
+        const ru = rs[ri]!;
+        const k = f + "#" + ri + " ";
+        const a = ru[0]!, bb = ru[1]!, c = ru[2]!;
+        const d = ru.length > 3 ? ru[3]! : ru[0]!;
+        for (const sl of [0, 1, 2, 5]) {
+          const K = k + "~" + sl + " ";
+          qs.set(K + "plain2", mp(sl, 1, T(a), 0, T(bb), 1));
+          qs.set(K + "plain3", mp(sl, 1, T(a), 0, T(bb), 1, T(c), 2));
+          qs.set(K + "u1", mp(sl, 1, T(a, c), 0, T(bb), 1));
+          qs.set(K + "u2", mp(sl, 1, T(a), 0, T(bb, c), 1));
+          qs.set(K + "u12", mp(sl, 1, T(a, d), 0, T(bb, c), 1));
+          qs.set(K + "u123", mp(sl, 1, T(a, d), 0, T(bb, c), 1, T(c, a, bb), 2));
+          qs.set(K + "miss1", mp(sl, 1, T(a, z), 0, T(bb), 1));
+          qs.set(K + "miss2", mp(sl, 1, T(z), 0, T(bb), 1));
+          qs.set(K + "rep", mp(sl, 1, T(a, bb), 0, T(a, bb), 1));
+          qs.set(K + "rep3", mp(sl, 1, T(a, bb), 0, T(a, bb), 1, T(a, bb), 2));
+          qs.set(K + "gap", mp(sl, 1, T(a), 0, T(c, d), 2));
+          qs.set(K + "gap2", mp(sl, 1, T(a, bb), 1, T(c, d), 4));
+          qs.set(K + "samepos", mp(sl, 1, T(a), 0, T(bb, c), 0));
+          qs.set(K + "rev", mp(sl, 1, T(bb, c), 0, T(a, d), 1));
+          qs.set(K + "dup", mp(sl, 1, T(a, a), 0, T(bb, bb), 1));
+        }
+        qs.set(k + "u12^2.5", mp(0, 2.5, T(a, d), 0, T(bb, c), 1));
+        qs.set(k + "u12~3^2.5", mp(3, 2.5, T(a, d), 0, T(bb, c), 1));
+        qs.set(k + "bool", bq(0, false, 1, Occur.MUST, mp(0, 1, T(a, c), 0, T(bb, d), 1), Occur.SHOULD, mp(1, 1, T(bb), 0, T(c, a), 1)));
+      }
+    }
+    qs.set("empty", new MultiPhraseQuery());
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity(), new BM25Similarity(2.0, 0.3)];
+    const simNames = ["default", "bm25", "bm25b"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      for (const [k, q] of qs) {
+        runQuery(s, k, q, out);
+        scan(s, k, q, out);
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
 
 /** the term text when the bytes are strict UTF-8, else null */
@@ -686,6 +773,208 @@ export function numericDump(dir: Directory): Record<string, Record<string, strin
           runQuery(s, key, q, out);
           if (si === 0 && key.includes("n01")) scan(s, key, q, out);
         }
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+// ---------------------------------------------------------------------------------------------
+// sort
+// ---------------------------------------------------------------------------------------------
+
+function fv(o: unknown, t: SortFieldType | null): string {
+  if (o === null || o === undefined) return "null";
+  if (o instanceof BytesRef) {
+    let sb = "B";
+    for (let i = 0; i < o.length; i++) sb += (o.bytes[o.offset + i]! & 0xff).toString(16).padStart(2, "0");
+    return sb;
+  }
+  switch (t) {
+    case SortFieldType.LONG:
+      return "L" + String(o);
+    case SortFieldType.INT:
+    case SortFieldType.DOC:
+      return "I" + String(o);
+    case SortFieldType.FLOAT:
+    case SortFieldType.SCORE:
+      return "F" + bits(o as number);
+    case SortFieldType.DOUBLE:
+      return "D" + (BigInt.asUintN(64, Double.doubleToLongBits(o as number))).toString(16);
+    default:
+      return "?" + String(o);
+  }
+}
+
+function fhits(td: TopDocs): string {
+  let sb = "total=" + td.totalHits + " max=" + bits(td.getMaxScore()) + " class=" + td.constructor.name + " hits=[";
+  const sfs = td instanceof TopFieldDocs ? td.fields : null;
+  for (let i = 0; i < td.scoreDocs.length; i++) {
+    if (i > 0) sb += ",";
+    const sd = td.scoreDocs[i]!;
+    sb += sd.doc + ":" + bits(sd.score);
+    if (sd instanceof FieldDoc) {
+      sb += "{";
+      const f = sd.fields;
+      if (f !== null) {
+        for (let j = 0; j < f.length; j++) {
+          if (j > 0) sb += ";";
+          sb += fv(f[j], sfs !== null ? sfs[j]!.getType() : null);
+        }
+      }
+      sb += "}";
+    }
+  }
+  sb += "]";
+  if (td instanceof TopFieldDocs) {
+    sb += " sort=";
+    for (const sf of td.fields) sb += sf.toString() + "|";
+  }
+  return sb;
+}
+
+function runSort(s: IndexSearcher, key: string, q: Query, sort: Sort, out: Map<string, string>): void {
+  out.set(key + " sort", sort.toString() + " needsScores=" + sort.needsScores());
+  out.set(key + " top5", tryOp(() => fhits(s.search(q, 5, sort))));
+  out.set(key + " top5scores", tryOp(() => fhits(s.search(q, 5, sort, true, true))));
+  out.set(key + " top5docscores", tryOp(() => fhits(s.search(q, 5, sort, true, false))));
+  out.set(key + " top5max", tryOp(() => fhits(s.search(q, 5, sort, false, true))));
+  out.set(key + " top1000", tryOp(() => fhits(s.search(q, 1000, sort))));
+  out.set(
+    key + " page2",
+    tryOp(() => {
+      const td = s.search(q, 3, sort);
+      if (td.scoreDocs.length === 0) return "none";
+      return fhits(s.searchAfter(td.scoreDocs[td.scoreDocs.length - 1]!, q, 4, sort));
+    }),
+  );
+  out.set(
+    key + " page2scores",
+    tryOp(() => {
+      const td = s.search(q, 3, sort, true, true);
+      if (td.scoreDocs.length === 0) return "none";
+      return fhits(s.searchAfter(td.scoreDocs[td.scoreDocs.length - 1]!, q, 4, sort, true, true));
+    }),
+  );
+  out.set(
+    key + " page3",
+    tryOp(() => {
+      const td = s.search(q, 3, sort);
+      if (td.scoreDocs.length < 3) return "none";
+      const p2 = s.searchAfter(td.scoreDocs[2]!, q, 3, sort);
+      if (p2.scoreDocs.length === 0) return "none";
+      return fhits(s.searchAfter(p2.scoreDocs[p2.scoreDocs.length - 1]!, q, 3, sort, true, false));
+    }),
+  );
+  out.set(
+    key + " collector",
+    tryOp(() => {
+      const c = TopFieldCollector.create(sort, 5, true, true, true);
+      s.search(q, c);
+      const c2 = TopFieldCollector.create(sort, 5, false, false, false);
+      s.search(q, c2);
+      return fhits(c.topDocs()) + " nofill=" + fhits(c2.topDocs()) + " page2=" + fhits(c.topDocs(2, 2));
+    }),
+  );
+}
+
+export function sortDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const dvm = new Map<string, DocValuesType>();
+    const bad = new Set<string>();
+    for (const ctx of r.leaves()) {
+      for (const fi of ctx.reader().getFieldInfos()) {
+        const t = fi.getDocValuesType();
+        if (t === DocValuesType.NONE) continue;
+        const old = dvm.get(fi.name);
+        dvm.set(fi.name, t);
+        if (old !== undefined && old !== t) bad.add(fi.name);
+      }
+    }
+    for (const b of bad) dvm.delete(b);
+    const dvs = [...dvm.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const dvString = "{" + dvs.map(([k, v]) => k + "=" + DocValuesType[v]).join(", ") + "}";
+    let textField: string | null = null;
+    for (const f of MultiFields.getFields(r)) {
+      textField = f;
+      break;
+    }
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity()];
+    const simNames = ["default", "bm25"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      out.set("dvfields", dvString);
+      const queries: Query[] = [new MatchAllDocsQuery()];
+      if (textField !== null) {
+        const ts = pickTerms(r, textField);
+        if (ts.length > 0) queries.push(new TermQuery(ts[Math.trunc(ts.length / 2)]!));
+        if (ts.length >= 2)
+          queries.push(bq(0, false, 1, Occur.SHOULD, new TermQuery(ts[0]!), Occur.SHOULD, new TermQuery(ts[ts.length - 1]!)));
+      }
+      let qi = 0;
+      for (const q of queries) {
+        const Q = "q" + qi++ + ":";
+        runSort(s, Q + "relevance", q, Sort.RELEVANCE, out);
+        runSort(s, Q + "indexorder", q, Sort.INDEXORDER, out);
+        runSort(s, Q + "scoreThenDoc", q, new Sort(SortField.FIELD_SCORE, SortField.FIELD_DOC), out);
+        runSort(s, Q + "docRev", q, new Sort(new SortField(null, SortFieldType.DOC, true)), out);
+        let fi = 0;
+        for (const [f, dt] of dvs) {
+          if (fi >= 3) break;
+          const F = Q + "f" + fi++ + ":";
+          switch (dt) {
+            case DocValuesType.NUMERIC:
+              for (const t of [SortFieldType.LONG, SortFieldType.INT, SortFieldType.DOUBLE, SortFieldType.FLOAT]) {
+                const T = F + SortFieldType[t] + ":";
+                runSort(s, T + "asc", q, new Sort(new SortField(f, t)), out);
+                runSort(s, T + "desc", q, new Sort(new SortField(f, t, true)), out);
+                const mv = new SortField(f, t);
+                mv.setMissingValue(
+                  t === SortFieldType.LONG
+                    ? 9223372036854775807n
+                    : t === SortFieldType.INT
+                      ? -2147483648
+                      : t === SortFieldType.FLOAT
+                        ? 1.5
+                        : -2.5,
+                );
+                runSort(s, T + "missing", q, new Sort(mv), out);
+                runSort(s, T + "multi", q, new Sort(new SortField(f, t, true), SortField.FIELD_DOC), out);
+                runSort(s, T + "scoreFirst", q, new Sort(SortField.FIELD_SCORE, new SortField(f, t)), out);
+              }
+              break;
+            case DocValuesType.SORTED:
+            case DocValuesType.BINARY:
+              for (const t of [SortFieldType.STRING, SortFieldType.STRING_VAL]) {
+                if (t === SortFieldType.STRING && dt !== DocValuesType.SORTED) {
+                  runSort(s, F + SortFieldType[t] + ":asc", q, new Sort(new SortField(f, t)), out);
+                  continue;
+                }
+                const T = F + SortFieldType[t] + ":";
+                runSort(s, T + "asc", q, new Sort(new SortField(f, t)), out);
+                runSort(s, T + "desc", q, new Sort(new SortField(f, t, true)), out);
+                const mv = new SortField(f, t);
+                mv.setMissingValue(SortField.STRING_LAST);
+                runSort(s, T + "last", q, new Sort(mv), out);
+                runSort(s, T + "multi", q, new Sort(new SortField(f, t), SortField.FIELD_DOC), out);
+                runSort(s, T + "descScore", q, new Sort(new SortField(f, t, true), SortField.FIELD_SCORE), out);
+              }
+              break;
+            default:
+              runSort(s, F + "wrongtype", q, new Sort(new SortField(f, SortFieldType.STRING)), out);
+          }
+        }
+        runSort(s, Q + "nofield", q, new Sort(new SortField("nonexistent_field", SortFieldType.LONG)), out);
+        runSort(s, Q + "nofieldstr", q, new Sort(new SortField("nonexistent_field", SortFieldType.STRING)), out);
       }
       res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
     }

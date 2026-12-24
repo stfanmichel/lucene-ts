@@ -47,6 +47,10 @@ import { SimScorer, SimWeight, Similarity } from "./similarities/Similarity.js";
 import { TermStatistics } from "./TermStatistics.js";
 import { TopDocs } from "./TopDocs.js";
 import { TopScoreDocCollector } from "./TopScoreDocCollector.js";
+import { FieldDoc } from "./FieldDoc.js";
+import type { Sort } from "./Sort.js";
+import { TopFieldCollector } from "./TopFieldCollector.js";
+import type { TopFieldDocs } from "./TopDocs.js";
 import { TotalHitCountCollector } from "./TotalHitCountCollector.js";
 import type { Weight } from "./Weight.js";
 import type { FieldInvertState } from "../index/FieldInvertState.js";
@@ -161,7 +165,16 @@ export class IndexSearcher {
   }
 
   /** Finds the top <code>n</code> hits for <code>query</code> where all results are after a previous result (<code>after</code>). */
-  searchAfter(after: ScoreDoc | null, query: Query, numHits: number): TopDocs {
+  searchAfter(after: ScoreDoc | null, query: Query, numHits: number): TopDocs;
+  /** Finds the top <code>n</code> hits for <code>query</code>, sorting by <code>sort</code>, where all results are after a previous result (<code>after</code>, a {@link FieldDoc}). */
+  searchAfter(after: ScoreDoc | null, query: Query, numHits: number, sort: Sort, doDocScores?: boolean, doMaxScore?: boolean): TopFieldDocs;
+  searchAfter(after: ScoreDoc | null, query: Query, numHits: number, sort?: Sort, doDocScores = false, doMaxScore = false): TopDocs {
+    if (sort !== undefined) {
+      if (after !== null && !(after instanceof FieldDoc)) {
+        throw new IllegalArgumentException("after must be a FieldDoc; got " + after);
+      }
+      return this.searchAfterSorted(after as FieldDoc | null, query, numHits, sort, doDocScores, doMaxScore);
+    }
     const limit = Math.max(1, this.reader.maxDoc());
     if (after !== null && after.doc >= limit) {
       throw new IllegalArgumentException("after.doc exceeds the number of documents in the reader: after.doc=" + after.doc + " limit=" + limit);
@@ -184,14 +197,41 @@ export class IndexSearcher {
     return this.searchManager(query, manager);
   }
 
+  private searchAfterSorted(after: FieldDoc | null, query: Query, numHits: number, sort: Sort, doDocScores: boolean, doMaxScore: boolean): TopFieldDocs {
+    const limit = Math.max(1, this.reader.maxDoc());
+    if (after !== null && after.doc >= limit) {
+      throw new IllegalArgumentException("after.doc exceeds the number of documents in the reader: after.doc=" + after.doc + " limit=" + limit);
+    }
+    const cappedNumHits = Math.min(numHits, limit);
+
+    const manager: CollectorManager<TopFieldCollector, TopFieldDocs> = {
+      newCollector: () => {
+        const fillFields = true;
+        return TopFieldCollector.create(sort, cappedNumHits, after, fillFields, doDocScores, doMaxScore);
+      },
+      reduce: (collectors) => {
+        const topDocs: TopFieldDocs[] = [];
+        for (const collector of collectors) {
+          topDocs.push(collector.topDocs());
+        }
+        return TopDocs.merge(sort, cappedNumHits, topDocs);
+      },
+    };
+
+    return this.searchManager(query, manager);
+  }
+
+  /** Finds the top <code>n</code> hits for <code>query</code>, sorting by the criteria in <code>sort</code>. */
+  search(query: Query, n: number, sort: Sort, doDocScores?: boolean, doMaxScore?: boolean): TopFieldDocs;
   /** Finds the top <code>n</code> hits for <code>query</code>. */
   search(query: Query, n: number): TopDocs;
   /** Lower-level search API. {@link LeafCollector#collect(int)} is called for every matching document. */
   search(query: Query, results: Collector): void;
   /** Lower-level search API: search all leaves with collectors created by the manager and reduce them. */
   search<C extends Collector, T>(query: Query, collectorManager: CollectorManager<C, T>): T;
-  search(query: Query, arg: number | Collector | CollectorManager<Collector, unknown>): unknown {
+  search(query: Query, arg: number | Collector | CollectorManager<Collector, unknown>, sort?: Sort, doDocScores = false, doMaxScore = false): unknown {
     if (typeof arg === "number") {
+      if (sort !== undefined) return this.searchAfter(null, query, arg, sort, doDocScores, doMaxScore);
       return this.searchAfter(null, query, arg);
     }
     if ("newCollector" in arg) {
