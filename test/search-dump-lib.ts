@@ -14,6 +14,21 @@ import { Occur } from "../src/search/BooleanClause.js";
 import { DocIdSetIterator } from "../src/search/DocIdSetIterator.js";
 import { PhraseQuery } from "../src/search/PhraseQuery.js";
 import { MultiPhraseQuery } from "../src/search/MultiPhraseQuery.js";
+import { DisjunctionMaxQuery } from "../src/search/DisjunctionMaxQuery.js";
+import { MatchNoDocsQuery } from "../src/search/MatchNoDocsQuery.js";
+import { SpanQuery } from "../src/search/spans/SpanQuery.js";
+import { SpanTermQuery } from "../src/search/spans/SpanTermQuery.js";
+import { SpanNearQuery } from "../src/search/spans/SpanNearQuery.js";
+import { SpanOrQuery } from "../src/search/spans/SpanOrQuery.js";
+import { SpanNotQuery } from "../src/search/spans/SpanNotQuery.js";
+import { SpanFirstQuery } from "../src/search/spans/SpanFirstQuery.js";
+import { SpanPositionRangeQuery } from "../src/search/spans/SpanPositionRangeQuery.js";
+import { SpanContainingQuery } from "../src/search/spans/SpanContainingQuery.js";
+import { SpanWithinQuery } from "../src/search/spans/SpanWithinQuery.js";
+import { FieldMaskingSpanQuery } from "../src/search/spans/FieldMaskingSpanQuery.js";
+import { SpanMultiTermQueryWrapper } from "../src/search/spans/SpanMultiTermQueryWrapper.js";
+import { SpanPayloadCheckQuery } from "../src/search/spans/SpanPayloadCheckQuery.js";
+import { SpanNearPayloadCheckQuery } from "../src/search/spans/SpanNearPayloadCheckQuery.js";
 import { PostingsEnum } from "../src/index/PostingsEnum.js";
 import { TermQuery } from "../src/search/TermQuery.js";
 import { TopDocs } from "../src/search/TopDocs.js";
@@ -25,11 +40,20 @@ import { Float } from "../src/util/JavaNumbers.js";
 import { DocValuesType } from "../src/index/DocValuesType.js";
 import { FieldDoc } from "../src/search/FieldDoc.js";
 import { Sort } from "../src/search/Sort.js";
+import { SortedNumericSortField } from "../src/search/SortedNumericSortField.js";
+import { SortedNumericSelectorType } from "../src/search/SortedNumericSelector.js";
+import { SortedSetSortField } from "../src/search/SortedSetSortField.js";
+import { SortedSetSelectorType } from "../src/search/SortedSetSelector.js";
 import { SortField, SortFieldType } from "../src/search/SortField.js";
 import { TopFieldCollector } from "../src/search/TopFieldCollector.js";
 import { TopFieldDocs } from "../src/search/TopDocs.js";
 import { Double } from "../src/util/JavaNumbers.js";
 import { stripResource } from "./dv-dump-lib.js";
+import { FieldValueQuery } from "../src/search/FieldValueQuery.js";
+import { DocValuesRangeQuery } from "../src/search/DocValuesRangeQuery.js";
+import { DocValuesTermsQuery } from "../src/search/DocValuesTermsQuery.js";
+import { DocValuesRewriteMethod } from "../src/search/DocValuesRewriteMethod.js";
+import { DocValues } from "../src/index/DocValues.js";
 import { crc32 } from "node:zlib";
 import { NumericRangeQuery } from "../src/search/NumericRangeQuery.js";
 import { NumericUtils } from "../src/util/NumericUtils.js";
@@ -497,6 +521,231 @@ export function mphraseDump(dir: Directory): Record<string, Record<string, strin
   return res;
 }
 
+const st = (t: Term): SpanTermQuery => new SpanTermQuery(t);
+function sbo<Q extends Query>(q: Q, boost: number): Q {
+  q.setBoost(boost);
+  return q;
+}
+const near = (slop: number, ordered: boolean, ...c: SpanQuery[]): SpanNearQuery => new SpanNearQuery(c, slop, ordered);
+function mtqp<Q extends MultiTermQuery>(q: Q, rm: RewriteMethod): Q {
+  q.setRewriteMethod(rm);
+  return q;
+}
+
+function upTo(b: BytesRef): BytesRef {
+  const x = new Uint8Array(b.length + 1);
+  x.set(b.bytes.subarray(b.offset, b.offset + b.length), 0);
+  x[b.length] = 0xff;
+  return new BytesRef(x);
+}
+
+export function spansDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const qs = new Map<string, Query>();
+    let nf = 0;
+    for (const f of MultiFields.getFields(r)) {
+      const ft = MultiFields.getTerms(r, f);
+      const pt = pickTerms(r, f);
+      if (ft !== null && !ft.hasPositions() && pt.length >= 2) {
+        qs.set("nopos " + f, new SpanNearQuery([st(pt[0]!), st(pt[1]!)], 0, true));
+      }
+      if (nf >= 2) continue;
+      const rs = runs(r, f);
+      if (rs.length === 0) continue;
+      nf++;
+      const z = new Term(f, "zzzzzzzz");
+      qs.set("missing " + f, st(z));
+      qs.set("single " + f, st(pt[0]!));
+      for (let ri = 0; ri < rs.length; ri++) {
+        const ru = rs[ri]!;
+        const k = f + "#" + ri + " ";
+        const a = ru[0]!, bb = ru[1]!, c = ru[2]!;
+        const d = ru.length > 3 ? ru[3]! : ru[0]!;
+        qs.set(k + "term", st(a));
+        qs.set(k + "term^3", sbo(st(a), 3));
+        for (const sl of [0, 1, 3, 10]) {
+          for (const ord of [true, false]) {
+            const K = k + "near" + sl + (ord ? "o " : "u ");
+            qs.set(K + "ab", near(sl, ord, st(a), st(bb)));
+            qs.set(K + "ba", near(sl, ord, st(bb), st(a)));
+            qs.set(K + "abc", near(sl, ord, st(a), st(bb), st(c)));
+            qs.set(K + "cab", near(sl, ord, st(c), st(a), st(bb)));
+            qs.set(K + "aa", near(sl, ord, st(a), st(a)));
+            qs.set(K + "abcd", near(sl, ord, st(a), st(bb), st(c), st(d)));
+            qs.set(K + "az", near(sl, ord, st(a), st(z)));
+            qs.set(K + "orab_c", near(sl, ord, new SpanOrQuery(st(a), st(bb)), st(c)));
+            qs.set(K + "nest", near(sl, ord, near(sl, ord, st(a), st(bb)), st(c)));
+            qs.set(K + "nest2", near(sl, ord, st(a), near(sl, !ord, st(bb), st(c))));
+            qs.set(K + "^2", sbo(near(sl, ord, st(a), st(bb)), 2));
+          }
+        }
+        qs.set(k + "or ab", new SpanOrQuery(st(a), st(bb)));
+        qs.set(k + "or abcd", new SpanOrQuery(st(a), st(bb), st(c), st(d)));
+        qs.set(k + "or az", new SpanOrQuery(st(a), st(z)));
+        qs.set(k + "or zz", new SpanOrQuery(st(z), st(z)));
+        qs.set(k + "or aa", new SpanOrQuery(st(a), st(a)));
+        qs.set(k + "or nest", new SpanOrQuery(near(1, true, st(a), st(bb)), st(c)));
+        qs.set(k + "or near2", new SpanOrQuery(near(2, true, st(a), st(bb)), near(2, false, st(bb), st(c))));
+        qs.set(k + "or empty", new SpanOrQuery());
+        qs.set(k + "not ab_c", new SpanNotQuery(near(3, true, st(a), st(bb)), st(c)));
+        qs.set(k + "not a_a", new SpanNotQuery(st(a), st(a)));
+        qs.set(k + "not a_z", new SpanNotQuery(st(a), st(z)));
+        qs.set(k + "not or_b", new SpanNotQuery(new SpanOrQuery(st(a), st(bb), st(c)), st(bb)));
+        qs.set(k + "not near_or d1", new SpanNotQuery(near(5, false, st(a), st(c)), new SpanOrQuery(st(bb), st(d)), 1));
+        qs.set(k + "not near_or p2q3", new SpanNotQuery(near(5, false, st(a), st(c)), new SpanOrQuery(st(bb), st(d)), 2, 3));
+        qs.set(k + "not orr_near", new SpanNotQuery(new SpanOrQuery(st(a), st(c)), near(2, true, st(a), st(bb)), 0, 1));
+        qs.set(k + "not neg", new SpanNotQuery(new SpanOrQuery(st(a), st(c)), st(bb), -4, -2));
+        for (const e of [1, 2, 5, 30]) {
+          qs.set(k + "first a" + e, new SpanFirstQuery(st(a), e));
+          qs.set(k + "first near" + e, new SpanFirstQuery(near(2, true, st(a), st(bb)), e));
+          qs.set(k + "first or" + e, new SpanFirstQuery(new SpanOrQuery(st(a), st(bb), st(c)), e));
+        }
+        qs.set(k + "range or 2-20", new SpanPositionRangeQuery(new SpanOrQuery(st(a), st(bb), st(c)), 2, 20));
+        qs.set(k + "range a 0-3", new SpanPositionRangeQuery(st(a), 0, 3));
+        qs.set(k + "range near 5-9", new SpanPositionRangeQuery(near(3, false, st(a), st(bb)), 5, 9));
+        qs.set(k + "containing", new SpanContainingQuery(near(5, false, st(a), st(c)), st(bb)));
+        qs.set(k + "containing or", new SpanContainingQuery(near(8, true, st(a), st(c)), new SpanOrQuery(st(bb), st(d))));
+        qs.set(k + "containing same", new SpanContainingQuery(near(3, false, st(a), st(bb)), st(a)));
+        qs.set(k + "within", new SpanWithinQuery(near(5, false, st(a), st(c)), st(bb)));
+        qs.set(k + "within or", new SpanWithinQuery(near(8, true, st(a), st(c)), new SpanOrQuery(st(bb), st(d))));
+        qs.set(k + "within same", new SpanWithinQuery(near(3, false, st(a), st(bb)), st(a)));
+        qs.set(k + "containing^2", sbo(new SpanContainingQuery(near(5, false, st(a), st(c)), st(bb)), 2));
+        qs.set(k + "mask a", new FieldMaskingSpanQuery(st(a), "other"));
+        qs.set(k + "mask a as f", new FieldMaskingSpanQuery(st(a), f));
+        qs.set(k + "near mask", near(2, false, st(a), new FieldMaskingSpanQuery(st(bb), f)));
+        const ptext = cleanText(a.bytes());
+        if (ptext !== null && ptext.length > 0) {
+          const pn = Math.max(1, cpLen(ptext) - 1);
+          const pre = cpPrefix(ptext, pn);
+          const wc = cpPrefix(ptext, pn) + "*";
+          qs.set(k + "mtq prefix", new SpanMultiTermQueryWrapper(new PrefixQuery(new Term(f, pre))));
+          qs.set(k + "mtq wildcard", new SpanMultiTermQueryWrapper(new WildcardQuery(new Term(f, wc))));
+          qs.set(k + "mtq prefix top3", new SpanMultiTermQueryWrapper(mtqp(new PrefixQuery(new Term(f, pre)), new MultiTermQuery.TopTermsScoringBooleanQueryRewrite(3))));
+          qs.set(k + "mtq range", new SpanMultiTermQueryWrapper(new TermRangeQuery(f, a.bytes(), upTo(a.bytes()), true, true)));
+          qs.set(k + "mtq near", near(3, false, new SpanMultiTermQueryWrapper(new PrefixQuery(new Term(f, pre))), st(bb)));
+          qs.set(k + "mtq fuzzy", new SpanMultiTermQueryWrapper(new FuzzyQuery(a, 1, 0, 50, true)));
+          qs.set(k + "mtq^2", sbo(new SpanMultiTermQueryWrapper(new PrefixQuery(new Term(f, pre))), 2));
+        }
+        qs.set(k + "paycheck a", new SpanPayloadCheckQuery(st(a), [Uint8Array.of(1)]));
+        qs.set(k + "paycheck empty", new SpanPayloadCheckQuery(st(a), []));
+        qs.set(k + "paycheck or", new SpanPayloadCheckQuery(new SpanOrQuery(st(a), st(bb)), [Uint8Array.of(1, 2)]));
+        try {
+          qs.set(k + "paycheck near ctor", new SpanPayloadCheckQuery(near(1, true, st(a), st(bb)), []));
+        } catch {
+          qs.set(k + "paycheck near ctor threw", new SpanOrQuery());
+        }
+        qs.set(k + "nearpay", new SpanNearPayloadCheckQuery(near(2, true, st(a), st(bb)), [Uint8Array.of(1)]));
+        qs.set(k + "nearpay empty", new SpanNearPayloadCheckQuery(near(2, true, st(a), st(bb)), []));
+        qs.set(k + "bool", bq(0, false, 1, Occur.MUST, near(3, false, st(a), st(bb)), Occur.SHOULD, new SpanFirstQuery(st(c), 10), Occur.MUST_NOT, new TermQuery(d)));
+        const ph = new PhraseQuery();
+        ph.add(a);
+        ph.add(bb);
+        qs.set(k + "bool2", bq(0, false, 1, Occur.SHOULD, new SpanOrQuery(st(a), st(bb)), Occur.SHOULD, ph));
+      }
+    }
+    qs.set("empty", new SpanOrQuery());
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity(), new BM25Similarity(2.0, 0.3)];
+    const simNames = ["default", "bm25", "bm25b"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      for (const [k, q] of qs) {
+        runQuery(s, k, q, out);
+        scan(s, k, q, out);
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+function dm(tb: number, ...qs: Query[]): DisjunctionMaxQuery {
+  const q = new DisjunctionMaxQuery(tb);
+  for (const x of qs) q.add(x);
+  return q;
+}
+
+export function dismaxDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const qs = new Map<string, Query>();
+    let nf = 0;
+    for (const f of MultiFields.getFields(r)) {
+      const ft = MultiFields.getTerms(r, f);
+      const pt = pickTerms(r, f);
+      if (ft !== null && !ft.hasPositions() && pt.length >= 2) {
+        qs.set("nopos " + f, dm(0, new TermQuery(pt[0]!), new TermQuery(pt[1]!)));
+      }
+      if (nf >= 2) continue;
+      const rs = runs(r, f);
+      if (rs.length === 0) continue;
+      nf++;
+      const z = new Term(f, "zzzzzzzz");
+      qs.set("missing " + f, dm(0, new TermQuery(z), new TermQuery(new Term(f, "zzzzzzzy"))));
+      qs.set("single " + f, dm(0.5, new TermQuery(pt[0]!)));
+      for (let ri = 0; ri < rs.length; ri++) {
+        const ru = rs[ri]!;
+        const k = f + "#" + ri + " ";
+        const a = ru[0]!, bb = ru[1]!, c = ru[2]!;
+        const d = ru.length > 3 ? ru[3]! : ru[0]!;
+        for (const tb of [0, 0.1, 0.3, 1]) {
+          const K = k + "tb" + Float.toString(tb) + " ";
+          qs.set(K + "ab", dm(tb, new TermQuery(a), new TermQuery(bb)));
+          qs.set(K + "abcd", dm(tb, new TermQuery(a), new TermQuery(bb), new TermQuery(c), new TermQuery(d)));
+          qs.set(K + "aa", dm(tb, new TermQuery(a), new TermQuery(a)));
+          qs.set(K + "az", dm(tb, new TermQuery(a), new TermQuery(z)));
+          qs.set(K + "zz", dm(tb, new TermQuery(z), new TermQuery(z)));
+          qs.set(K + "a", dm(tb, new TermQuery(a)));
+          qs.set(K + "a^3", sbo(dm(tb, new TermQuery(a)), 3));
+          qs.set(K + "ab^2", sbo(dm(tb, new TermQuery(a), new TermQuery(bb)), 2));
+          qs.set(K + "boosted subs", dm(tb, sbo(new TermQuery(a), 2), sbo(new TermQuery(bb), 0.5), new TermQuery(c)));
+          qs.set(K + "phrase", dm(tb, pq(0, 1, a, 0, bb, 1), new TermQuery(c)));
+          qs.set(K + "phrase2", dm(tb, pq(2, 1, bb, 0, a, 1), pq(0, 1, c, 0, d, 1), new TermQuery(a)));
+          qs.set(K + "bool", dm(tb, bq(0, false, 1, Occur.MUST, new TermQuery(a), Occur.SHOULD, new TermQuery(bb)), new TermQuery(c)));
+          qs.set(K + "nest", dm(tb, dm(0.2, new TermQuery(a), new TermQuery(bb)), dm(0.7, new TermQuery(c), new TermQuery(d))));
+          qs.set(K + "span", dm(tb, new SpanNearQuery([st(a), st(bb)], 3, false), st(c)));
+          const at = cleanText(a.bytes());
+          qs.set(K + "prefix", dm(tb, new PrefixQuery(new Term(f, cpPrefix(at === null ? "a" : at, 1))), new TermQuery(bb)));
+          qs.set(K + "none", dm(tb, new MatchNoDocsQuery(), new TermQuery(a)));
+          qs.set(K + "all", dm(tb, new MatchAllDocsQuery(), new TermQuery(a)));
+        }
+        qs.set(k + "none", new MatchNoDocsQuery());
+        qs.set(k + "none^2", sbo(new MatchNoDocsQuery(), 2));
+        qs.set(k + "bool none", bq(0, false, 1, Occur.SHOULD, new MatchNoDocsQuery(), Occur.SHOULD, new TermQuery(a)));
+        qs.set(k + "bool must none", bq(0, false, 1, Occur.MUST, new MatchNoDocsQuery(), Occur.SHOULD, new TermQuery(a)));
+        qs.set(k + "bool dm", bq(0, false, 1, Occur.MUST, dm(0.3, new TermQuery(a), new TermQuery(bb)), Occur.SHOULD, dm(0, new TermQuery(c), new TermQuery(d)), Occur.MUST_NOT, new TermQuery(z)));
+        qs.set(k + "bool dm2", bq(0, false, 1, Occur.SHOULD, dm(0.3, new TermQuery(a), new TermQuery(bb)), Occur.SHOULD, dm(0.3, new TermQuery(a), new TermQuery(bb))));
+      }
+    }
+    qs.set("empty", new DisjunctionMaxQuery(0.5));
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity(), new BM25Similarity(2.0, 0.3)];
+    const simNames = ["default", "bm25", "bm25b"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      for (const [k, q] of qs) {
+        runQuery(s, k, q, out);
+        scan(s, k, q, out);
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
 
 /** the term text when the bytes are strict UTF-8, else null */
@@ -822,7 +1071,8 @@ function fhits(td: TopDocs): string {
       if (f !== null) {
         for (let j = 0; j < f.length; j++) {
           if (j > 0) sb += ";";
-          sb += fv(f[j], sfs !== null ? sfs[j]!.getType() : null);
+          const sf = sfs !== null ? sfs[j]! : null;
+          sb += fv(f[j], sf === null ? null : sf instanceof SortedNumericSortField ? sf.getNumericType() : sf.getType());
         }
       }
       sb += "}";
@@ -975,6 +1225,277 @@ export function sortDump(dir: Directory): Record<string, Record<string, string>>
         }
         runSort(s, Q + "nofield", q, new Sort(new SortField("nonexistent_field", SortFieldType.LONG)), out);
         runSort(s, Q + "nofieldstr", q, new Sort(new SortField("nonexistent_field", SortFieldType.STRING)), out);
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+export function sortmvDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const dvm = new Map<string, DocValuesType>();
+    const bad = new Set<string>();
+    for (const ctx of r.leaves()) {
+      for (const fi of ctx.reader().getFieldInfos()) {
+        const t = fi.getDocValuesType();
+        if (t === DocValuesType.NONE) continue;
+        const old = dvm.get(fi.name);
+        dvm.set(fi.name, t);
+        if (old !== undefined && old !== t) bad.add(fi.name);
+      }
+    }
+    for (const b of bad) dvm.delete(b);
+    const dvs = [...dvm.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const dvString = "{" + dvs.map(([k, v]) => k + "=" + DocValuesType[v]).join(", ") + "}";
+    let textField: string | null = null;
+    for (const f of MultiFields.getFields(r)) {
+      textField = f;
+      break;
+    }
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity()];
+    const simNames = ["default", "bm25"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      out.set("dvfields", dvString);
+      const queries: Query[] = [new MatchAllDocsQuery()];
+      if (textField !== null) {
+        const ts = pickTerms(r, textField);
+        if (ts.length > 0) queries.push(new TermQuery(ts[Math.trunc(ts.length / 2)]!));
+        if (ts.length >= 2)
+          queries.push(bq(0, false, 1, Occur.SHOULD, new TermQuery(ts[0]!), Occur.SHOULD, new TermQuery(ts[ts.length - 1]!)));
+      }
+      let qi = 0;
+      for (const q of queries) {
+        const Q = "q" + qi++ + ":";
+        runSort(s, Q + "relevance", q, Sort.RELEVANCE, out);
+        runSort(s, Q + "indexorder", q, Sort.INDEXORDER, out);
+        runSort(s, Q + "scoreThenDoc", q, new Sort(SortField.FIELD_SCORE, SortField.FIELD_DOC), out);
+        runSort(s, Q + "docRev", q, new Sort(new SortField(null, SortFieldType.DOC, true)), out);
+        let fi = 0;
+        for (const [f] of dvs) {
+          if (fi >= 4) break;
+          const F = Q + "f" + fi++ + ":";
+          for (const sel of [SortedNumericSelectorType.MIN, SortedNumericSelectorType.MAX]) {
+            for (const t of [SortFieldType.LONG, SortFieldType.INT, SortFieldType.DOUBLE, SortFieldType.FLOAT]) {
+              const T = F + "sn" + sel + SortFieldType[t] + ":";
+              runSort(s, T + "asc", q, new Sort(new SortedNumericSortField(f, t, false, sel)), out);
+              runSort(s, T + "desc", q, new Sort(new SortedNumericSortField(f, t, true, sel)), out);
+              const mv = new SortedNumericSortField(f, t, false, sel);
+              mv.setMissingValue(t === SortFieldType.LONG ? -7n : t === SortFieldType.INT ? 2147483647 : t === SortFieldType.FLOAT ? 1.5 : -2.5);
+              runSort(s, T + "missing", q, new Sort(mv), out);
+              runSort(s, T + "multi", q, new Sort(new SortedNumericSortField(f, t, true, sel), SortField.FIELD_DOC), out);
+            }
+          }
+          for (const sel of [SortedSetSelectorType.MIN, SortedSetSelectorType.MAX, SortedSetSelectorType.MIDDLE_MIN, SortedSetSelectorType.MIDDLE_MAX]) {
+            const T = F + "ss" + sel + ":";
+            runSort(s, T + "asc", q, new Sort(new SortedSetSortField(f, false, sel)), out);
+            runSort(s, T + "desc", q, new Sort(new SortedSetSortField(f, true, sel)), out);
+            const first = new SortedSetSortField(f, false, sel);
+            first.setMissingValue(SortField.STRING_FIRST);
+            runSort(s, T + "first", q, new Sort(first), out);
+            const last = new SortedSetSortField(f, false, sel);
+            last.setMissingValue(SortField.STRING_LAST);
+            runSort(s, T + "last", q, new Sort(last), out);
+            runSort(s, T + "multi", q, new Sort(new SortedSetSortField(f, true, sel), SortField.FIELD_SCORE, SortField.FIELD_DOC), out);
+          }
+        }
+        try {
+          const bad = new SortedSetSortField("x", false);
+          bad.setMissingValue("nope");
+          out.set(Q + "badmissing", "no exception");
+        } catch (ex) {
+          out.set(Q + "badmissing", "IAE:" + (ex as Error).message);
+        }
+        out.set(
+          Q + "tostrings",
+          new SortedSetSortField("a", true, SortedSetSelectorType.MIDDLE_MAX) +
+            "|" +
+            new SortedNumericSortField("a", SortFieldType.INT) +
+            "|" +
+            new SortedNumericSortField("a", SortFieldType.DOUBLE, true, SortedNumericSelectorType.MAX) +
+            "|" +
+            new SortedSetSortField("a", true).equals(new SortedSetSortField("a", true)) +
+            new SortedNumericSortField("a", SortFieldType.INT).equals(new SortedNumericSortField("a", SortFieldType.LONG)),
+        );
+        runSort(s, Q + "nofield", q, new Sort(new SortField("nonexistent_field", SortFieldType.LONG)), out);
+        runSort(s, Q + "nofieldstr", q, new Sort(new SortField("nonexistent_field", SortFieldType.STRING)), out);
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+function lr(s: IndexSearcher, key: string, f: string, lo: bigint | null, hi: bigint | null, il: boolean, iu: boolean, out: Map<string, string>): void {
+  runQuery(s, key, DocValuesRangeQuery.newLongRange(f, lo, hi, il, iu), out);
+}
+
+function br(s: IndexSearcher, key: string, f: string, lo: BytesRef | null, hi: BytesRef | null, il: boolean, iu: boolean, out: Map<string, string>): void {
+  runQuery(s, key, DocValuesRangeQuery.newBytesRefRange(f, lo, hi, il, iu), out);
+}
+
+export function dvqDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const dvm = new Map<string, DocValuesType>();
+    const bad = new Set<string>();
+    for (const ctx of r.leaves()) {
+      for (const fi of ctx.reader().getFieldInfos()) {
+        const t = fi.getDocValuesType();
+        if (t === DocValuesType.NONE) continue;
+        const old = dvm.get(fi.name);
+        dvm.set(fi.name, t);
+        if (old !== undefined && old !== t) bad.add(fi.name);
+      }
+    }
+    for (const b of bad) dvm.delete(b);
+    const dvs = [...dvm.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const dvString = "{" + dvs.map(([k, v]) => k + "=" + DocValuesType[v]).join(", ") + "}";
+    let textField: string | null = null;
+    for (const f of MultiFields.getFields(r)) {
+      textField = f;
+      break;
+    }
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity()];
+    const simNames = ["default", "bm25"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      out.set("dvfields", dvString);
+      runQuery(s, "nofield:fieldvalue", new FieldValueQuery("nonexistent_field"), out);
+      runQuery(s, "nofield:range", DocValuesRangeQuery.newLongRange("nonexistent_field", 1n, 5n, true, true), out);
+      runQuery(s, "nofield:terms", new DocValuesTermsQuery("nonexistent_field", [new BytesRef("a")]), out);
+      runQuery(s, "bothnull", DocValuesRangeQuery.newLongRange("x", null, null, true, true), out);
+      if (textField !== null) {
+        const ts = pickTerms(r, textField);
+        if (ts.length > 0 && dvs.length > 0) {
+          const f0 = dvs[0]![0];
+          runQuery(s, "combo", bq(0, false, 1, Occur.MUST, new TermQuery(ts[Math.trunc(ts.length / 2)]!), Occur.MUST, new FieldValueQuery(f0)), out);
+          runQuery(s, "comboNot", bq(0, false, 1, Occur.MUST, new TermQuery(ts[Math.trunc(ts.length / 2)]!), Occur.MUST_NOT, new FieldValueQuery(f0)), out);
+        }
+      }
+      let fi = 0;
+      for (const [f, t] of dvs) {
+        if (fi >= 6) break;
+        const F = "f" + fi++ + ":";
+        out.set(F + "type", DocValuesType[t]!);
+        runQuery(s, F + "fieldvalue", new FieldValueQuery(f), out);
+        const boosted = new FieldValueQuery(f);
+        boosted.setBoost(2.5);
+        runQuery(s, F + "fvboost", boosted, out);
+        runQuery(s, F + "bothnull", DocValuesRangeQuery.newLongRange(f, null, null, true, true), out);
+        if (t === DocValuesType.NUMERIC || t === DocValuesType.SORTED_NUMERIC) {
+          const vals: bigint[] = [];
+          for (const ctx of r.leaves()) {
+            const v = DocValues.getSortedNumeric(ctx.reader(), f);
+            for (let d = 0; d < ctx.reader().maxDoc() && vals.length < 400; d++) {
+              v.setDocument(d);
+              const c = v.count();
+              for (let i = 0; i < c; i++) vals.push(v.valueAt(i));
+            }
+          }
+          if (vals.length === 0) continue;
+          vals.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+          const min = vals[0]!;
+          const med = vals[Math.trunc(vals.length / 2)]!;
+          const max = vals[vals.length - 1]!;
+          const LMIN = -(1n << 63n);
+          const LMAX = (1n << 63n) - 1n;
+          lr(s, F + "closed", f, min, max, true, true, out);
+          lr(s, F + "open", f, min, max, false, false, out);
+          lr(s, F + "lowerOnly", f, med, null, true, true, out);
+          lr(s, F + "lowerOnlyEx", f, med, null, false, true, out);
+          lr(s, F + "upperOnly", f, null, med, true, false, out);
+          lr(s, F + "upperOnlyEx", f, null, med, true, true, out);
+          lr(s, F + "point", f, med, med, true, true, out);
+          lr(s, F + "pointOpen", f, med, med, false, true, out);
+          lr(s, F + "empty", f, max, min, true, true, out);
+          lr(s, F + "minEx", f, LMIN, LMIN, false, true, out);
+          lr(s, F + "maxEx", f, LMAX, LMAX, true, false, out);
+          lr(s, F + "all", f, LMIN, LMAX, true, true, out);
+          const rq = DocValuesRangeQuery.newLongRange(f, min, med, true, true);
+          rq.setBoost(3);
+          runQuery(s, F + "boost", rq, out);
+          runQuery(s, F + "bytesOnNumeric", DocValuesRangeQuery.newBytesRefRange(f, new BytesRef("a"), null, true, true), out);
+        } else if (t === DocValuesType.SORTED || t === DocValuesType.SORTED_SET) {
+          let b0: BytesRef | null = null;
+          let bm: BytesRef | null = null;
+          let bl: BytesRef | null = null;
+          for (const ctx of r.leaves()) {
+            const v = DocValues.getSortedSet(ctx.reader(), f);
+            const n = v.getValueCount();
+            if (n > 0) {
+              b0 = BytesRef.deepCopyOf(v.lookupOrd(0));
+              bm = BytesRef.deepCopyOf(v.lookupOrd(Math.trunc(n / 2)));
+              bl = BytesRef.deepCopyOf(v.lookupOrd(n - 1));
+              break;
+            }
+          }
+          if (b0 === null || bm === null || bl === null) continue;
+          const none = new BytesRef("zzz-none");
+          br(s, F + "closed", f, b0, bl, true, true, out);
+          br(s, F + "open", f, b0, bl, false, false, out);
+          br(s, F + "lowerOnly", f, bm, null, true, true, out);
+          br(s, F + "lowerOnlyEx", f, bm, null, false, true, out);
+          br(s, F + "upperOnly", f, null, bm, true, false, out);
+          br(s, F + "upperOnlyEx", f, null, bm, true, true, out);
+          br(s, F + "point", f, bm, bm, true, true, out);
+          br(s, F + "pointOpen", f, bm, bm, false, true, out);
+          br(s, F + "empty", f, bl, b0, true, true, out);
+          br(s, F + "absent", f, none, null, true, true, out);
+          br(s, F + "absentLow", f, new BytesRef(""), b0, true, true, out);
+          br(s, F + "absentBoth", f, new BytesRef("\u0001"), none, true, true, out);
+          runQuery(s, F + "terms", new DocValuesTermsQuery(f, [bl, b0, none, bm]), out);
+          runQuery(s, F + "termsDup", new DocValuesTermsQuery(f, [bm, bm, b0]), out);
+          runQuery(s, F + "termsNone", new DocValuesTermsQuery(f, [none]), out);
+          runQuery(s, F + "termsEmpty", new DocValuesTermsQuery(f, []), out);
+          const tb = new DocValuesTermsQuery(f, [b0, bm]);
+          tb.setBoost(1.5);
+          runQuery(s, F + "termsBoost", tb, out);
+          out.set(
+            F + "termsEq",
+            "" + new DocValuesTermsQuery(f, [b0, bm]).equals(new DocValuesTermsQuery(f, [bm, b0])) + new DocValuesTermsQuery(f, [b0]).equals(new DocValuesTermsQuery(f, [bm])),
+          );
+          out.set(
+            F + "rangeEq",
+            "" +
+              DocValuesRangeQuery.newBytesRefRange(f, b0, bm, true, false).equals(DocValuesRangeQuery.newBytesRefRange(f, b0, bm, true, false)) +
+              DocValuesRangeQuery.newBytesRefRange(f, b0, bm, true, false).equals(DocValuesRangeQuery.newBytesRefRange(f, b0, bm, true, true)),
+          );
+          const trq = new TermRangeQuery(f, b0, bm, true, true);
+          trq.setRewriteMethod(new DocValuesRewriteMethod());
+          runQuery(s, F + "mtqRange", trq, out);
+          const trq2 = new TermRangeQuery(f, bm, null, false, true);
+          trq2.setRewriteMethod(new DocValuesRewriteMethod());
+          runQuery(s, F + "mtqRangeOpen", trq2, out);
+          const pq1 = new PrefixQuery(new Term(f, new BytesRef(b0.bytes, b0.offset, Math.min(1, b0.length))));
+          pq1.setRewriteMethod(new DocValuesRewriteMethod());
+          runQuery(s, F + "mtqPrefix", pq1, out);
+          const pq2 = new PrefixQuery(new Term(f, new BytesRef("zzz-none")));
+          pq2.setRewriteMethod(new DocValuesRewriteMethod());
+          runQuery(s, F + "mtqNone", pq2, out);
+          const pq3 = new PrefixQuery(new Term(f, new BytesRef(bm.bytes, bm.offset, Math.min(2, bm.length))));
+          pq3.setRewriteMethod(new DocValuesRewriteMethod());
+          pq3.setBoost(2);
+          runQuery(s, F + "mtqBoost", pq3, out);
+          out.set(F + "rmEq", "" + new DocValuesRewriteMethod().equals(new DocValuesRewriteMethod()) + new DocValuesRewriteMethod().hashCode());
+          runQuery(s, F + "numericOnString", DocValuesRangeQuery.newLongRange(f, 1n, 5n, true, true), out);
+        }
       }
       res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
     }

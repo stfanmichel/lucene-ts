@@ -16,11 +16,12 @@
  */
 
 // Port of org.apache.lucene.search.TwoPhaseIterator (Lucene 5.2.1).
-// Deviation: the Spans branch of asTwoPhaseIterator(DocIdSetIterator) is added with the span queries (not ported yet).
+
 
 import { NullPointerException } from "../errors.js";
 import { DocIdSetIterator } from "./DocIdSetIterator.js";
 import { Scorer } from "./Scorer.js";
+import { Spans } from "./spans/Spans.js";
 
 /**
  * Returned by {@link Scorer#asTwoPhaseIterator()} to expose an approximation of a {@link DocIdSetIterator}.
@@ -77,6 +78,6 @@ export abstract class TwoPhaseIterator {
 
   /** If the given {@link DocIdSetIterator} has a {@link TwoPhaseIterator} view, return it, else return <code>null</code>. */
   static asTwoPhaseIterator(iter: DocIdSetIterator): TwoPhaseIterator | null {
-    return iter instanceof Scorer ? iter.asTwoPhaseIterator() : null;
+    return iter instanceof Scorer ? iter.asTwoPhaseIterator() : iter instanceof Spans ? iter.asTwoPhaseIterator() : null;
   }
 }

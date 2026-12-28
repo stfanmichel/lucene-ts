@@ -420,7 +420,23 @@ export function floatToString(f: number): string {
     // JDK 19+: two digits are printed when they identify the value; they are the two digits nearest to it
     if (Math.fround(Number(abs.toExponential(1))) === abs) p = 2;
   }
-  const [mant, exp] = abs.toExponential(p - 1).split("e") as [string, string];
+  let [mant, exp] = abs.toExponential(p - 1).split("e") as [string, string];
+  if (p <= 9) {
+    // JS rounds an exact tie up, Java (JDK 19+) picks the even digit: e.g. 6.80078125f prints as 6.8007812
+    const s1 = abs.toExponential(p);
+    const [m1, e1] = s1.split("e") as [string, string];
+    if (m1.endsWith("5")) {
+      const exact = abs.toExponential(40).split("e")[0]!.replace(".", "");
+      const digs = m1.replace(".", "");
+      if (/^0*$/.test(exact.slice(digs.length))) {
+        const t = digs.slice(0, p);
+        if ((t.charCodeAt(p - 1) - 48) % 2 === 0) {
+          mant = t.length > 1 ? t[0] + "." + t.slice(1) : t;
+          exp = e1;
+        }
+      }
+    }
+  }
   const digits = mant.replace(".", "").replace(/0+$/, "") || "0";
   const e = Number(exp);
   if (abs >= 1e-3 && abs < 1e7) {
