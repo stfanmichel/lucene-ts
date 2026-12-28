@@ -54,6 +54,16 @@ import { DocValuesRangeQuery } from "../src/search/DocValuesRangeQuery.js";
 import { DocValuesTermsQuery } from "../src/search/DocValuesTermsQuery.js";
 import { DocValuesRewriteMethod } from "../src/search/DocValuesRewriteMethod.js";
 import { DocValues } from "../src/index/DocValues.js";
+import { Filter } from "../src/search/Filter.js";
+import { FilteredQuery } from "../src/search/FilteredQuery.js";
+import { QueryWrapperFilter } from "../src/search/QueryWrapperFilter.js";
+import { TermRangeFilter } from "../src/search/TermRangeFilter.js";
+import { PrefixFilter } from "../src/search/PrefixFilter.js";
+import { NumericRangeFilter } from "../src/search/NumericRangeFilter.js";
+import { FieldValueFilter } from "../src/search/FieldValueFilter.js";
+import { DocValuesRangeFilter } from "../src/search/DocValuesRangeFilter.js";
+import { DocValuesTermsFilter } from "../src/search/DocValuesTermsFilter.js";
+import { DocTermOrdsRangeFilter } from "../src/search/DocTermOrdsRangeFilter.js";
 import { crc32 } from "node:zlib";
 import { NumericRangeQuery } from "../src/search/NumericRangeQuery.js";
 import { NumericUtils } from "../src/util/NumericUtils.js";
@@ -1496,6 +1506,215 @@ export function dvqDump(dir: Directory): Record<string, Record<string, string>> 
           out.set(F + "rmEq", "" + new DocValuesRewriteMethod().equals(new DocValuesRewriteMethod()) + new DocValuesRewriteMethod().hashCode());
           runQuery(s, F + "numericOnString", DocValuesRangeQuery.newLongRange(f, 1n, 5n, true, true), out);
         }
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+function numVals(r: IndexReader, f: string): bigint[] {
+  const vals: bigint[] = [];
+  for (const ctx of r.leaves()) {
+    const v = DocValues.getSortedNumeric(ctx.reader(), f);
+    for (let d = 0; d < ctx.reader().maxDoc() && vals.length < 400; d++) {
+      v.setDocument(d);
+      const c = v.count();
+      for (let i = 0; i < c; i++) vals.push(v.valueAt(i));
+    }
+  }
+  vals.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return vals;
+}
+
+function strVals(r: IndexReader, f: string): BytesRef[] | null {
+  for (const ctx of r.leaves()) {
+    const v = DocValues.getSortedSet(ctx.reader(), f);
+    const n = v.getValueCount();
+    if (n > 0) return [BytesRef.deepCopyOf(v.lookupOrd(0)), BytesRef.deepCopyOf(v.lookupOrd(Math.trunc(n / 2))), BytesRef.deepCopyOf(v.lookupOrd(n - 1))];
+  }
+  return null;
+}
+
+export function filterDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const dvm = new Map<string, DocValuesType>();
+    const bad = new Set<string>();
+    for (const ctx of r.leaves()) {
+      for (const fi of ctx.reader().getFieldInfos()) {
+        const t = fi.getDocValuesType();
+        if (t === DocValuesType.NONE) continue;
+        const old = dvm.get(fi.name);
+        dvm.set(fi.name, t);
+        if (old !== undefined && old !== t) bad.add(fi.name);
+      }
+    }
+    for (const b of bad) dvm.delete(b);
+    const dvs = [...dvm.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    let textField: string | null = null;
+    for (const f of MultiFields.getFields(r)) {
+      textField = f;
+      break;
+    }
+    const filters = new Map<string, Filter>();
+    let ts: Term[] = [];
+    if (textField !== null) {
+      ts = pickTerms(r, textField);
+      if (ts.length > 0) {
+        const tm = ts[Math.trunc(ts.length / 2)]!;
+        const t0 = ts[0]!;
+        const tl = ts[ts.length - 1]!;
+        filters.set("qw", new QueryWrapperFilter(new TermQuery(t0)));
+        filters.set("qwAll", new QueryWrapperFilter(new MatchAllDocsQuery()));
+        filters.set("qwBool", new QueryWrapperFilter(bq(0, false, 1, Occur.SHOULD, new TermQuery(t0), Occur.SHOULD, new TermQuery(tl))));
+        filters.set("trf", new TermRangeFilter(textField, t0.bytes(), tl.bytes(), true, true));
+        filters.set("trfOpen", new TermRangeFilter(textField, t0.bytes(), tl.bytes(), false, false));
+        filters.set("trfLess", TermRangeFilter.Less(textField, tm.bytes()));
+        filters.set("trfMore", TermRangeFilter.More(textField, tm.bytes()));
+        filters.set("trfStr", TermRangeFilter.newStringRange(textField, null, null, true, true));
+        const pb = tm.bytes();
+        filters.set("prefix", new PrefixFilter(new Term(textField, new BytesRef(pb.bytes, pb.offset, Math.min(1, pb.length)))));
+        filters.set("prefixNone", new PrefixFilter(new Term(textField, new BytesRef("zzz-none"))));
+      }
+      filters.set("noFieldPrefix", new PrefixFilter(new Term("nonexistent_field", "a")));
+    }
+    // numeric (prefix coded) fields
+    let nf = 0;
+    for (const f of MultiFields.getFields(r)) {
+      const terms = MultiFields.getTerms(r, f);
+      if (terms === null) continue;
+      const te = terms.iterator();
+      let b = te.next();
+      if (b === null || b.length === 0) continue;
+      const c0 = b.bytes[b.offset]! & 0xff;
+      const isLong = c0 === 0x20 && b.length === 11;
+      const isInt = c0 === 0x60 && b.length === 6;
+      if (!isLong && !isInt) continue;
+      const vals: bigint[] = [];
+      do {
+        if ((b.bytes[b.offset]! & 0xff) !== c0) break;
+        vals.push(isLong ? NumericUtils.prefixCodedToLong(b) : BigInt(NumericUtils.prefixCodedToInt(b)));
+      } while ((b = te.next()) !== null && vals.length < 20000);
+      const n = vals.length;
+      if (n < 5 || nf >= 2) continue;
+      const P = "nrf" + nf++;
+      const lo = vals[Math.trunc(n / 4)]!;
+      const hi = vals[Math.trunc((3 * n) / 4)]!;
+      if (isLong) {
+        filters.set(P + "Closed", NumericRangeFilter.newLongRange(f, lo, hi, true, true));
+        filters.set(P + "Open", NumericRangeFilter.newLongRange(f, 4, lo, hi, false, false));
+        filters.set(P + "Lower", NumericRangeFilter.newLongRange(f, lo, null, true, true));
+      } else {
+        const i32 = (x: bigint): number => Number(BigInt.asIntN(32, x));
+        filters.set(P + "Closed", NumericRangeFilter.newIntRange(f, i32(lo), i32(hi), true, true));
+        filters.set(P + "Open", NumericRangeFilter.newIntRange(f, 4, i32(lo), i32(hi), false, false));
+        filters.set(P + "Lower", NumericRangeFilter.newIntRange(f, i32(lo), null, true, true));
+      }
+    }
+    let fi = 0;
+    for (const [f, t] of dvs) {
+      if (fi >= 4) break;
+      const P = "dv" + fi++ + ":";
+      filters.set(P + "fv", new FieldValueFilter(f));
+      filters.set(P + "fvNeg", new FieldValueFilter(f, true));
+      if (t === DocValuesType.NUMERIC || t === DocValuesType.SORTED_NUMERIC) {
+        const vals = numVals(r, f);
+        if (vals.length === 0) continue;
+        const min = vals[0]!;
+        const med = vals[Math.trunc(vals.length / 2)]!;
+        const max = vals[vals.length - 1]!;
+        const i32 = (x: bigint): number => Number(BigInt.asIntN(32, x));
+        if (t === DocValuesType.NUMERIC) {
+          filters.set(P + "long", DocValuesRangeFilter.newLongRange(f, min, max, true, true));
+          filters.set(P + "longOpen", DocValuesRangeFilter.newLongRange(f, min, med, false, false));
+          filters.set(P + "longLow", DocValuesRangeFilter.newLongRange(f, med, null, true, true));
+          filters.set(P + "longUp", DocValuesRangeFilter.newLongRange(f, null, med, true, false));
+          filters.set(P + "longPt", DocValuesRangeFilter.newLongRange(f, med, med, true, true));
+          filters.set(P + "longEmpty", DocValuesRangeFilter.newLongRange(f, max, min, true, true));
+          filters.set(P + "longMaxEx", DocValuesRangeFilter.newLongRange(f, (1n << 63n) - 1n, null, false, true));
+          filters.set(P + "int", DocValuesRangeFilter.newIntRange(f, i32(min), i32(med), true, true));
+          filters.set(P + "intOpen", DocValuesRangeFilter.newIntRange(f, i32(min), i32(med), false, false));
+          filters.set(P + "intMaxEx", DocValuesRangeFilter.newIntRange(f, 2147483647, null, false, true));
+          filters.set(P + "float", DocValuesRangeFilter.newFloatRange(f, Math.fround(-1e9), Math.fround(1e9), true, true));
+          filters.set(P + "floatOpen", DocValuesRangeFilter.newFloatRange(f, 0.5, Infinity, false, false));
+          filters.set(P + "floatInfEx", DocValuesRangeFilter.newFloatRange(f, Infinity, null, true, false));
+          filters.set(P + "double", DocValuesRangeFilter.newDoubleRange(f, -1e18, 1e18, true, true));
+          filters.set(P + "doubleOpen", DocValuesRangeFilter.newDoubleRange(f, null, 0.25, false, false));
+          filters.set(P + "doubleInfEx", DocValuesRangeFilter.newDoubleRange(f, null, -Infinity, true, false));
+          filters.set(P + "wrongType", DocValuesRangeFilter.newStringRange(f, "a", "z", true, true));
+        }
+      } else if (t === DocValuesType.SORTED || t === DocValuesType.SORTED_SET) {
+        const sv = strVals(r, f);
+        if (sv === null) continue;
+        const none = new BytesRef("zzz-none");
+        if (t === DocValuesType.SORTED) {
+          filters.set(P + "bytes", DocValuesRangeFilter.newBytesRefRange(f, sv[0]!, sv[2]!, true, true));
+          filters.set(P + "bytesOpen", DocValuesRangeFilter.newBytesRefRange(f, sv[0]!, sv[2]!, false, false));
+          filters.set(P + "bytesLow", DocValuesRangeFilter.newBytesRefRange(f, sv[1]!, null, true, true));
+          filters.set(P + "bytesUp", DocValuesRangeFilter.newBytesRefRange(f, null, sv[1]!, true, false));
+          filters.set(P + "bytesAbsent", DocValuesRangeFilter.newBytesRefRange(f, none, null, true, true));
+          filters.set(P + "bytesEmpty", DocValuesRangeFilter.newBytesRefRange(f, sv[2]!, sv[0]!, true, true));
+          filters.set(P + "string", DocValuesRangeFilter.newStringRange(f, sv[0]!.utf8ToString(), sv[1]!.utf8ToString(), true, false));
+          filters.set(P + "terms", new DocValuesTermsFilter(f, sv[2]!, sv[0]!, none, sv[1]!));
+          filters.set(P + "termsNone", new DocValuesTermsFilter(f, none));
+          filters.set(P + "termsEmpty", new DocValuesTermsFilter(f));
+        } else {
+          filters.set(P + "ords", DocTermOrdsRangeFilter.newBytesRefRange(f, sv[0]!, sv[2]!, true, true));
+          filters.set(P + "ordsOpen", DocTermOrdsRangeFilter.newBytesRefRange(f, sv[0]!, sv[2]!, false, false));
+          filters.set(P + "ordsLow", DocTermOrdsRangeFilter.newBytesRefRange(f, sv[1]!, null, true, true));
+          filters.set(P + "ordsUp", DocTermOrdsRangeFilter.newBytesRefRange(f, null, sv[1]!, true, false));
+          filters.set(P + "ordsAbsent", DocTermOrdsRangeFilter.newBytesRefRange(f, none, null, true, true));
+          filters.set(P + "ordsEmpty", DocTermOrdsRangeFilter.newBytesRefRange(f, sv[2]!, sv[0]!, true, true));
+        }
+      }
+    }
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity()];
+    const simNames = ["default", "bm25"];
+    const strats = [
+      FilteredQuery.RANDOM_ACCESS_FILTER_STRATEGY,
+      FilteredQuery.LEAP_FROG_FILTER_FIRST_STRATEGY,
+      FilteredQuery.LEAP_FROG_QUERY_FIRST_STRATEGY,
+      FilteredQuery.QUERY_FIRST_FILTER_STRATEGY,
+    ];
+    const stratNames = ["ra", "lfFilterFirst", "lfQueryFirst", "queryFirst"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      out.set("filters", "[" + [...filters.keys()].join(", ") + "]");
+      const queries: Query[] = [new MatchAllDocsQuery()];
+      if (ts.length > 0) {
+        queries.push(new TermQuery(ts[Math.trunc(ts.length / 2)]!));
+        if (ts.length >= 2) queries.push(bq(0, false, 1, Occur.SHOULD, new TermQuery(ts[0]!), Occur.SHOULD, new TermQuery(ts[ts.length - 1]!)));
+      }
+      for (const [name, flt] of filters) {
+        const K = name + ":";
+        runQuery(s, K + "raw", flt, out);
+        let qi = 0;
+        for (const q of queries) {
+          const Q = K + "q" + qi++ + ":";
+          for (let sti = 0; sti < strats.length; sti++) {
+            if (qi === 1 && sti > 0) continue;
+            runQuery(s, Q + stratNames[sti], new FilteredQuery(q, flt, strats[sti]!), out);
+          }
+        }
+        const boosted = new FilteredQuery(queries[queries.length - 1]!, flt);
+        boosted.setBoost(2.5);
+        runQuery(s, K + "boost", boosted, out);
+        out.set(
+          K + "eq",
+          "" +
+            flt.equals(flt) +
+            flt.equals(new MatchAllDocsQuery()) +
+            new FilteredQuery(queries[0]!, flt).equals(new FilteredQuery(queries[0]!, flt)) +
+            new FilteredQuery(queries[0]!, flt).equals(new FilteredQuery(queries[0]!, flt, FilteredQuery.QUERY_FIRST_FILTER_STRATEGY)),
+        );
       }
       res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
     }

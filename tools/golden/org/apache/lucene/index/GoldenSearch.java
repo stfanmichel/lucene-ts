@@ -1417,6 +1417,199 @@ public class GoldenSearch {
     return sb.append('}').toString();
   }
 
+  static List<Long> numVals(IndexReader r, String f) throws Exception {
+    List<Long> vals = new ArrayList<>();
+    for (LeafReaderContext ctx : r.leaves()) {
+      SortedNumericDocValues v = DocValues.getSortedNumeric(ctx.reader(), f);
+      for (int d = 0; d < ctx.reader().maxDoc() && vals.size() < 400; d++) {
+        v.setDocument(d);
+        for (int i = 0; i < v.count(); i++) vals.add(v.valueAt(i));
+      }
+    }
+    java.util.Collections.sort(vals);
+    return vals;
+  }
+
+  static BytesRef[] strVals(IndexReader r, String f) throws Exception {
+    for (LeafReaderContext ctx : r.leaves()) {
+      SortedSetDocValues v = DocValues.getSortedSet(ctx.reader(), f);
+      long n = v.getValueCount();
+      if (n > 0) return new BytesRef[] {BytesRef.deepCopyOf(v.lookupOrd(0)), BytesRef.deepCopyOf(v.lookupOrd(n / 2)), BytesRef.deepCopyOf(v.lookupOrd(n - 1))};
+    }
+    return null;
+  }
+
+  static String filterDump(Directory dir) throws Exception {
+    if (!DirectoryReader.indexExists(dir)) return "{}";
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    try (DirectoryReader r = DirectoryReader.open(dir)) {
+      java.util.Map<String, DocValuesType> dvs = new java.util.TreeMap<>();
+      java.util.Set<String> bad = new java.util.HashSet<>();
+      for (LeafReaderContext ctx : r.leaves()) {
+        for (FieldInfo fi : ctx.reader().getFieldInfos()) {
+          if (fi.getDocValuesType() == DocValuesType.NONE) continue;
+          DocValuesType old = dvs.put(fi.name, fi.getDocValuesType());
+          if (old != null && old != fi.getDocValuesType()) bad.add(fi.name);
+        }
+      }
+      for (String b : bad) dvs.remove(b);
+      String textField = null;
+      for (String f : MultiFields.getFields(r)) { textField = f; break; }
+      java.util.Map<String, Filter> filters = new java.util.LinkedHashMap<>();
+      List<Term> ts = new ArrayList<>();
+      if (textField != null) {
+        ts = pickTerms(r, textField);
+        if (!ts.isEmpty()) {
+          Term tm = ts.get(ts.size() / 2), t0 = ts.get(0), tl = ts.get(ts.size() - 1);
+          filters.put("qw", new QueryWrapperFilter(new TermQuery(t0)));
+          filters.put("qwAll", new QueryWrapperFilter(new MatchAllDocsQuery()));
+          filters.put("qwBool", new QueryWrapperFilter(bq(0, false, 1f, BooleanClause.Occur.SHOULD, new TermQuery(t0), BooleanClause.Occur.SHOULD, new TermQuery(tl))));
+          filters.put("trf", new TermRangeFilter(textField, t0.bytes(), tl.bytes(), true, true));
+          filters.put("trfOpen", new TermRangeFilter(textField, t0.bytes(), tl.bytes(), false, false));
+          filters.put("trfLess", TermRangeFilter.Less(textField, tm.bytes()));
+          filters.put("trfMore", TermRangeFilter.More(textField, tm.bytes()));
+          filters.put("trfStr", TermRangeFilter.newStringRange(textField, null, null, true, true));
+          BytesRef pb = tm.bytes();
+          filters.put("prefix", new PrefixFilter(new Term(textField, new BytesRef(pb.bytes, pb.offset, Math.min(1, pb.length)))));
+          filters.put("prefixNone", new PrefixFilter(new Term(textField, new BytesRef("zzz-none"))));
+        }
+        filters.put("noFieldPrefix", new PrefixFilter(new Term("nonexistent_field", "a")));
+      }
+      // numeric (prefix coded) fields
+      int nf = 0;
+      for (String f : MultiFields.getFields(r)) {
+        Terms terms = MultiFields.getTerms(r, f);
+        if (terms == null) continue;
+        TermsEnum te = terms.iterator();
+        BytesRef b = te.next();
+        if (b == null || b.length == 0) continue;
+        int c0 = b.bytes[b.offset] & 0xff;
+        boolean isLong = c0 == 0x20 && b.length == 11, isInt = c0 == 0x60 && b.length == 6;
+        if (!isLong && !isInt) continue;
+        List<Long> vals = new ArrayList<>();
+        do {
+          if ((b.bytes[b.offset] & 0xff) != c0) break;
+          vals.add(isLong ? NumericUtils.prefixCodedToLong(b) : (long) NumericUtils.prefixCodedToInt(b));
+        } while ((b = te.next()) != null && vals.size() < 20000);
+        int n = vals.size();
+        if (n < 5 || nf >= 2) continue;
+        String P = "nrf" + (nf++);
+        long lo = vals.get(n / 4), hi = vals.get((3 * n) / 4);
+        if (isLong) {
+          filters.put(P + "Closed", NumericRangeFilter.newLongRange(f, lo, hi, true, true));
+          filters.put(P + "Open", NumericRangeFilter.newLongRange(f, 4, lo, hi, false, false));
+          filters.put(P + "Lower", NumericRangeFilter.newLongRange(f, lo, null, true, true));
+        } else {
+          filters.put(P + "Closed", NumericRangeFilter.newIntRange(f, (int) lo, (int) hi, true, true));
+          filters.put(P + "Open", NumericRangeFilter.newIntRange(f, 4, (int) lo, (int) hi, false, false));
+          filters.put(P + "Lower", NumericRangeFilter.newIntRange(f, (int) lo, null, true, true));
+        }
+      }
+      int fi = 0;
+      for (java.util.Map.Entry<String, DocValuesType> e : dvs.entrySet()) {
+        if (fi >= 4) break;
+        final String f = e.getKey();
+        final DocValuesType t = e.getValue();
+        String P = "dv" + (fi++) + ":";
+        filters.put(P + "fv", new FieldValueFilter(f));
+        filters.put(P + "fvNeg", new FieldValueFilter(f, true));
+        if (t == DocValuesType.NUMERIC || t == DocValuesType.SORTED_NUMERIC) {
+          List<Long> vals = numVals(r, f);
+          if (vals.isEmpty()) continue;
+          long min = vals.get(0), med = vals.get(vals.size() / 2), max = vals.get(vals.size() - 1);
+          if (t == DocValuesType.NUMERIC) {
+            filters.put(P + "long", DocValuesRangeFilter.newLongRange(f, min, max, true, true));
+            filters.put(P + "longOpen", DocValuesRangeFilter.newLongRange(f, min, med, false, false));
+            filters.put(P + "longLow", DocValuesRangeFilter.newLongRange(f, med, null, true, true));
+            filters.put(P + "longUp", DocValuesRangeFilter.newLongRange(f, null, med, true, false));
+            filters.put(P + "longPt", DocValuesRangeFilter.newLongRange(f, med, med, true, true));
+            filters.put(P + "longEmpty", DocValuesRangeFilter.newLongRange(f, max, min, true, true));
+            filters.put(P + "longMaxEx", DocValuesRangeFilter.newLongRange(f, Long.MAX_VALUE, null, false, true));
+            filters.put(P + "int", DocValuesRangeFilter.newIntRange(f, (int) min, (int) med, true, true));
+            filters.put(P + "intOpen", DocValuesRangeFilter.newIntRange(f, (int) min, (int) med, false, false));
+            filters.put(P + "intMaxEx", DocValuesRangeFilter.newIntRange(f, Integer.MAX_VALUE, null, false, true));
+            filters.put(P + "float", DocValuesRangeFilter.newFloatRange(f, -1e9f, 1e9f, true, true));
+            filters.put(P + "floatOpen", DocValuesRangeFilter.newFloatRange(f, 0.5f, Float.POSITIVE_INFINITY, false, false));
+            filters.put(P + "floatInfEx", DocValuesRangeFilter.newFloatRange(f, Float.POSITIVE_INFINITY, null, true, false));
+            filters.put(P + "double", DocValuesRangeFilter.newDoubleRange(f, -1e18, 1e18, true, true));
+            filters.put(P + "doubleOpen", DocValuesRangeFilter.newDoubleRange(f, null, 0.25, false, false));
+            filters.put(P + "doubleInfEx", DocValuesRangeFilter.newDoubleRange(f, null, Double.NEGATIVE_INFINITY, true, false));
+            filters.put(P + "wrongType", DocValuesRangeFilter.newStringRange(f, "a", "z", true, true));
+          }
+        } else if (t == DocValuesType.SORTED || t == DocValuesType.SORTED_SET) {
+          BytesRef[] sv = strVals(r, f);
+          if (sv == null) continue;
+          BytesRef none = new BytesRef("zzz-none");
+          if (t == DocValuesType.SORTED) {
+            filters.put(P + "bytes", DocValuesRangeFilter.newBytesRefRange(f, sv[0], sv[2], true, true));
+            filters.put(P + "bytesOpen", DocValuesRangeFilter.newBytesRefRange(f, sv[0], sv[2], false, false));
+            filters.put(P + "bytesLow", DocValuesRangeFilter.newBytesRefRange(f, sv[1], null, true, true));
+            filters.put(P + "bytesUp", DocValuesRangeFilter.newBytesRefRange(f, null, sv[1], true, false));
+            filters.put(P + "bytesAbsent", DocValuesRangeFilter.newBytesRefRange(f, none, null, true, true));
+            filters.put(P + "bytesEmpty", DocValuesRangeFilter.newBytesRefRange(f, sv[2], sv[0], true, true));
+            filters.put(P + "string", DocValuesRangeFilter.newStringRange(f, sv[0].utf8ToString(), sv[1].utf8ToString(), true, false));
+            filters.put(P + "terms", new DocValuesTermsFilter(f, new BytesRef[] {sv[2], sv[0], none, sv[1]}));
+            filters.put(P + "termsNone", new DocValuesTermsFilter(f, new BytesRef[] {none}));
+            filters.put(P + "termsEmpty", new DocValuesTermsFilter(f, new BytesRef[0]));
+          } else {
+            filters.put(P + "ords", DocTermOrdsRangeFilter.newBytesRefRange(f, sv[0], sv[2], true, true));
+            filters.put(P + "ordsOpen", DocTermOrdsRangeFilter.newBytesRefRange(f, sv[0], sv[2], false, false));
+            filters.put(P + "ordsLow", DocTermOrdsRangeFilter.newBytesRefRange(f, sv[1], null, true, true));
+            filters.put(P + "ordsUp", DocTermOrdsRangeFilter.newBytesRefRange(f, null, sv[1], true, false));
+            filters.put(P + "ordsAbsent", DocTermOrdsRangeFilter.newBytesRefRange(f, none, null, true, true));
+            filters.put(P + "ordsEmpty", DocTermOrdsRangeFilter.newBytesRefRange(f, sv[2], sv[0], true, true));
+          }
+        }
+      }
+      Similarity[] sims = {new DefaultSimilarity(), new BM25Similarity()};
+      String[] simNames = {"default", "bm25"};
+      FilteredQuery.FilterStrategy[] strats = {FilteredQuery.RANDOM_ACCESS_FILTER_STRATEGY, FilteredQuery.LEAP_FROG_FILTER_FIRST_STRATEGY, FilteredQuery.LEAP_FROG_QUERY_FIRST_STRATEGY, FilteredQuery.QUERY_FIRST_FILTER_STRATEGY};
+      String[] stratNames = {"ra", "lfFilterFirst", "lfQueryFirst", "queryFirst"};
+      for (int si = 0; si < sims.length; si++) {
+        IndexSearcher s = new IndexSearcher(r);
+        s.setSimilarity(sims[si]);
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        out.put("similarity", sims[si].toString());
+        out.put("filters", filters.keySet().toString());
+        List<Query> queries = new ArrayList<>();
+        queries.add(new MatchAllDocsQuery());
+        if (!ts.isEmpty()) {
+          queries.add(new TermQuery(ts.get(ts.size() / 2)));
+          if (ts.size() >= 2) queries.add(bq(0, false, 1f, BooleanClause.Occur.SHOULD, new TermQuery(ts.get(0)), BooleanClause.Occur.SHOULD, new TermQuery(ts.get(ts.size() - 1))));
+        }
+        for (java.util.Map.Entry<String, Filter> fe : filters.entrySet()) {
+          String K = fe.getKey() + ":";
+          Filter flt = fe.getValue();
+          runQuery(s, K + "raw", flt, out);
+          int qi = 0;
+          for (Query q : queries) {
+            String Q = K + "q" + (qi++) + ":";
+            for (int sti = 0; sti < strats.length; sti++) {
+              if (qi == 1 && sti > 0) continue;
+              runQuery(s, Q + stratNames[sti], new FilteredQuery(q, flt, strats[sti]), out);
+            }
+          }
+          FilteredQuery boosted = new FilteredQuery(queries.get(queries.size() - 1), flt);
+          boosted.setBoost(2.5f);
+          runQuery(s, K + "boost", boosted, out);
+          out.put(K + "eq", "" + flt.equals(flt) + flt.equals(new MatchAllDocsQuery()) + (new FilteredQuery(queries.get(0), flt).equals(new FilteredQuery(queries.get(0), flt))) + (new FilteredQuery(queries.get(0), flt).equals(new FilteredQuery(queries.get(0), flt, FilteredQuery.QUERY_FIRST_FILTER_STRATEGY))));
+        }
+        if (!first) sb.append(',');
+        first = false;
+        sb.append(GoldenSegments.js(simNames[si])).append(":{");
+        boolean f2 = true;
+        for (java.util.Map.Entry<String, String> e : out.entrySet()) {
+          if (!f2) sb.append(',');
+          f2 = false;
+          sb.append(GoldenSegments.js(e.getKey())).append(':').append(GoldenSegments.js(sh(e.getValue())));
+        }
+        sb.append('}');
+      }
+    }
+    return sb.append('}').toString();
+  }
+
   public static void main(String[] args) throws Exception {
     StringBuilder sb = new StringBuilder("{");
     for (int i = 1; i < args.length; i++) {
@@ -1424,7 +1617,7 @@ public class GoldenSearch {
       if (i > 1) sb.append(',');
       sb.append(GoldenSegments.js(p.getFileName().toString())).append(':');
       try (Directory dir = new NIOFSDirectory(p)) {
-        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : args[0].equals("numeric") ? numericDump(dir) : args[0].equals("sort") ? sortDump(dir) : args[0].equals("sortmv") ? sortmvDump(dir) : args[0].equals("mphrase") ? mphraseDump(dir) : args[0].equals("spans") ? spansDump(dir) : args[0].equals("dismax") ? dismaxDump(dir) : args[0].equals("dvq") ? dvqDump(dir) : searchDump(dir));
+        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : args[0].equals("numeric") ? numericDump(dir) : args[0].equals("sort") ? sortDump(dir) : args[0].equals("sortmv") ? sortmvDump(dir) : args[0].equals("mphrase") ? mphraseDump(dir) : args[0].equals("spans") ? spansDump(dir) : args[0].equals("dismax") ? dismaxDump(dir) : args[0].equals("dvq") ? dvqDump(dir) : args[0].equals("filter") ? filterDump(dir) : searchDump(dir));
       } catch (Throwable t) {
         sb.append("{\"error\":").append(GoldenSegments.js(ex(t))).append('}');
       }
