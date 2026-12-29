@@ -64,6 +64,17 @@ import { FieldValueFilter } from "../src/search/FieldValueFilter.js";
 import { DocValuesRangeFilter } from "../src/search/DocValuesRangeFilter.js";
 import { DocValuesTermsFilter } from "../src/search/DocValuesTermsFilter.js";
 import { DocTermOrdsRangeFilter } from "../src/search/DocTermOrdsRangeFilter.js";
+import { MultiCollector } from "../src/search/MultiCollector.js";
+import { PositiveScoresOnlyCollector } from "../src/search/PositiveScoresOnlyCollector.js";
+import { CachingCollector } from "../src/search/CachingCollector.js";
+import { TimeLimitingCollector, TimeExceededException } from "../src/search/TimeLimitingCollector.js";
+import { SimpleCollector } from "../src/search/SimpleCollector.js";
+import { Counter } from "../src/util/Counter.js";
+import { ConstantScoreQuery } from "../src/search/ConstantScoreQuery.js";
+import { QueryRescorer } from "../src/search/QueryRescorer.js";
+import { SortRescorer } from "../src/search/SortRescorer.js";
+import { NGramPhraseQuery } from "../src/search/NGramPhraseQuery.js";
+import { DocTermOrdsRewriteMethod } from "../src/search/DocTermOrdsRewriteMethod.js";
 import { crc32 } from "node:zlib";
 import { NumericRangeQuery } from "../src/search/NumericRangeQuery.js";
 import { NumericUtils } from "../src/util/NumericUtils.js";
@@ -1715,6 +1726,262 @@ export function filterDump(dir: Directory): Record<string, Record<string, string
             new FilteredQuery(queries[0]!, flt).equals(new FilteredQuery(queries[0]!, flt)) +
             new FilteredQuery(queries[0]!, flt).equals(new FilteredQuery(queries[0]!, flt, FilteredQuery.QUERY_FIRST_FILTER_STRATEGY)),
         );
+      }
+      res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
+    }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+class GoldenQR extends QueryRescorer {
+  static readonly javaClassName = "org.apache.lucene.index.GoldenSearch$GoldenQR";
+  constructor(q: Query) {
+    super(q);
+  }
+  protected combine(fp: number, m: boolean, sp: number): number {
+    return Math.fround(Math.fround(fp * 0.5) + (m ? Math.fround(sp * 3) : -1));
+  }
+}
+
+export function collDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const dvm = new Map<string, DocValuesType>();
+    const bad = new Set<string>();
+    for (const ctx of r.leaves()) {
+      for (const fi of ctx.reader().getFieldInfos()) {
+        const t = fi.getDocValuesType();
+        if (t === DocValuesType.NONE) continue;
+        const old = dvm.get(fi.name);
+        dvm.set(fi.name, t);
+        if (old !== undefined && old !== t) bad.add(fi.name);
+      }
+    }
+    for (const b of bad) dvm.delete(b);
+    const dvs = [...dvm.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    let numField: string | null = null;
+    let setField: string | null = null;
+    for (const [k, v] of dvs) {
+      if (numField === null && v === DocValuesType.NUMERIC) numField = k;
+      if (setField === null && v === DocValuesType.SORTED_SET) setField = k;
+    }
+    let textField: string | null = null;
+    for (const f of MultiFields.getFields(r)) {
+      textField = f;
+      break;
+    }
+    const sims: Similarity[] = [new DefaultSimilarity(), new BM25Similarity()];
+    const simNames = ["default", "bm25"];
+    for (let si = 0; si < sims.length; si++) {
+      const s = new IndexSearcher(r);
+      s.setSimilarity(sims[si]!);
+      const out = new Map<string, string>();
+      out.set("similarity", sims[si]!.toString());
+      const queries: Query[] = [new MatchAllDocsQuery()];
+      let ts: Term[] = [];
+      if (textField !== null) {
+        ts = pickTerms(r, textField);
+        if (ts.length > 0) queries.push(new TermQuery(ts[Math.trunc(ts.length / 2)]!));
+        if (ts.length >= 2) queries.push(bq(0, false, 1, Occur.SHOULD, new TermQuery(ts[0]!), Occur.SHOULD, new TermQuery(ts[ts.length - 1]!)));
+      }
+      const zero = new ConstantScoreQuery(queries[queries.length - 1]!);
+      zero.setBoost(0);
+      queries.push(zero);
+      let qi = 0;
+      for (const q of queries) {
+        const Q = "q" + qi++ + ":";
+        out.set(
+          Q + "multi",
+          tryOp(() => {
+            const a = TopScoreDocCollector.create(5);
+            const b = new TotalHitCountCollector();
+            const c = TopScoreDocCollector.create(3);
+            const m = MultiCollector.wrap(a, null, b, c);
+            s.search(q, m);
+            return hits(a.topDocs()) + " count=" + b.getTotalHits() + " c=" + hits(c.topDocs()) + " needs=" + m.needsScores() + " same=" + (MultiCollector.wrap(null, b) === b) + " " + (MultiCollector.wrap(b, null) === b);
+          }),
+        );
+        out.set(
+          Q + "multiNoScore",
+          tryOp(() => {
+            const b = new TotalHitCountCollector();
+            const c = new TotalHitCountCollector();
+            const m = MultiCollector.wrap([b, c]);
+            s.search(q, m);
+            return b.getTotalHits() + " " + c.getTotalHits() + " needs=" + m.needsScores();
+          }),
+        );
+        out.set(Q + "multiNone", tryOp(() => "" + MultiCollector.wrap(null, null)));
+        out.set(
+          Q + "positive",
+          tryOp(() => {
+            const a = TopScoreDocCollector.create(10);
+            const p = new PositiveScoresOnlyCollector(a);
+            s.search(q, p);
+            return hits(a.topDocs()) + " needs=" + p.needsScores();
+          }),
+        );
+        for (const cs of [true, false]) {
+          out.set(
+            Q + "cache" + cs,
+            tryOp(() => {
+              const a = TopScoreDocCollector.create(5);
+              const cc = CachingCollector.create(a, cs, 50);
+              s.search(q, cc);
+              let res = hits(a.topDocs()) + " cached=" + cc.isCached();
+              if (cs) {
+                const b = TopScoreDocCollector.create(4);
+                cc.replay(b);
+                res += " replay=" + hits(b.topDocs());
+              }
+              const t = new TotalHitCountCollector();
+              if (!cs) {
+                cc.replay(t);
+                res += " replayCount=" + t.getTotalHits();
+              }
+              return res;
+            }),
+          );
+          out.set(
+            Q + "cacheSmall" + cs,
+            tryOp(() => {
+              const a = new TotalHitCountCollector();
+              const cc = CachingCollector.createDocs(a, cs, 3);
+              s.search(q, cc);
+              const res = "count=" + a.getTotalHits() + " cached=" + cc.isCached();
+              const t = new TotalHitCountCollector();
+              cc.replay(t);
+              return res + " replayCount=" + t.getTotalHits();
+            }),
+          );
+          out.set(
+            Q + "cacheStandalone" + cs,
+            tryOp(() => {
+              const cc = CachingCollector.create(cs, 10);
+              s.search(q, cc);
+              const b = TopScoreDocCollector.create(4);
+              const t = new TotalHitCountCollector();
+              cc.replay(cs ? b : t);
+              return "cached=" + cc.isCached() + " " + (cs ? hits(b.topDocs()) : "" + t.getTotalHits());
+            }),
+          );
+        }
+        out.set(
+          Q + "timeLimit",
+          tryOp(() => {
+            let res = "";
+            for (let greedy = 0; greedy < 2; greedy++) {
+              const clock = Counter.newCounter();
+              const n = [0];
+              const inner = new (class extends SimpleCollector {
+                collect(_doc: number): void {
+                  n[0]!++;
+                  clock.addAndGet(1);
+                }
+                needsScores(): boolean {
+                  return false;
+                }
+              })();
+              const tl = new TimeLimitingCollector(inner, clock, 3);
+              tl.setGreedy(greedy === 1);
+              try {
+                s.search(q, tl);
+                res += "done n=" + n[0];
+              } catch (e) {
+                if (!(e instanceof TimeExceededException)) throw e;
+                res += "exceeded n=" + n[0] + " allowed=" + e.getTimeAllowed() + " elapsed=" + e.getTimeElapsed() + " last=" + e.getLastDocCollected() + " msg=" + e.message;
+              }
+              res += " greedy=" + tl.isGreedy() + ";";
+            }
+            return res;
+          }),
+        );
+        const td = s.search(q, 20);
+        if (td.scoreDocs.length > 0) {
+          const r2: Query = ts.length === 0 ? new MatchAllDocsQuery() : new TermQuery(ts[0]!);
+          out.set(Q + "qrescore", tryOp(() => hits(QueryRescorer.rescore(s, td, r2, 2.0, 5))));
+          out.set(Q + "qrescoreAll", tryOp(() => hits(QueryRescorer.rescore(s, td, r2, 0.1, 100))));
+          out.set(
+            Q + "qrescoreCustom",
+            tryOp(() => {
+              const qr = new GoldenQR(r2);
+              const rd = qr.rescore(s, td, 7);
+              const top = td.scoreDocs[td.scoreDocs.length - 1]!;
+              const fe = s.explain(q, top.doc);
+              return hits(rd) + "\n" + qr.explain(s, fe, top.doc) + "\n" + qr.explain(s, fe, 0);
+            }),
+          );
+          const sorts: Sort[] =
+            numField !== null
+              ? [new Sort(new SortField(numField, SortFieldType.LONG, true)), new Sort(SortField.FIELD_SCORE, new SortField(numField, SortFieldType.LONG)), Sort.INDEXORDER]
+              : [Sort.INDEXORDER, new Sort(new SortField(null, SortFieldType.DOC, true)), Sort.RELEVANCE];
+          for (let i = 0; i < sorts.length; i++) {
+            const so = sorts[i]!;
+            out.set(
+              Q + "sortRescore" + i,
+              tryOp(() => {
+                const sr = new SortRescorer(so);
+                const rd = sr.rescore(s, td, 6);
+                const top = td.scoreDocs[td.scoreDocs.length - 1]!;
+                const fe = s.explain(q, top.doc);
+                return fhits(rd) + "\n" + sr.explain(s, fe, top.doc);
+              }),
+            );
+          }
+        }
+      }
+      // NGramPhraseQuery
+      if (textField !== null) {
+        const rs = runs(r, textField);
+        let ri = 0;
+        for (const ru of rs) {
+          if (ri >= 3) break;
+          for (const n of [1, 2, 3]) {
+            for (const slop of [0, 1]) {
+              for (const len of [2, 3, 4]) {
+                if (ru.length < len) continue;
+                const nq = new NGramPhraseQuery(n);
+                nq.setSlop(slop);
+                for (let i = 0; i < len; i++) nq.add(ru[i]!);
+                const K = "ngram" + ri + ":n" + n + "s" + slop + "l" + len;
+                out.set(K + " rewrite", tryOp(() => nq.rewrite(r).toString() + " " + nq.rewrite(r).constructor.name));
+                runQuery(s, K, nq, out);
+              }
+            }
+          }
+          const gap = new NGramPhraseQuery(2);
+          gap.add(ru[0]!, 0);
+          gap.add(ru[1]!, 2);
+          gap.add(ru[2]!, 3);
+          runQuery(s, "ngram" + ri + ":gap", gap, out);
+          const mk = (n: number): NGramPhraseQuery => {
+            const x = new NGramPhraseQuery(n);
+            x.add(ru[0]!);
+            x.add(ru[1]!);
+            x.add(ru[2]!);
+            x.setBoost(3);
+            return x;
+          };
+          out.set("ngram" + ri + ":eq", "" + mk(2).equals(mk(2)) + mk(2).equals(mk(3)) + mk(2).equals(new PhraseQuery()));
+          ri++;
+        }
+      }
+      // DocTermOrdsRewriteMethod
+      if (setField !== null) {
+        const sv = strVals(r, setField);
+        if (sv !== null) {
+          const pq = new PrefixQuery(new Term(setField, new BytesRef(sv[1]!.bytes, sv[1]!.offset, Math.min(1, sv[1]!.length))));
+          pq.setRewriteMethod(new DocTermOrdsRewriteMethod());
+          runQuery(s, "dtor:prefix", pq, out);
+          const trq = new TermRangeQuery(setField, sv[0]!, sv[2]!, true, false);
+          trq.setRewriteMethod(new DocTermOrdsRewriteMethod());
+          runQuery(s, "dtor:range", trq, out);
+          out.set("dtor:eq", "" + new DocTermOrdsRewriteMethod().equals(new DocTermOrdsRewriteMethod()) + new DocTermOrdsRewriteMethod().equals(new DocValuesRewriteMethod()) + new DocTermOrdsRewriteMethod().hashCode());
+        }
       }
       res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
     }

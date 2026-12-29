@@ -13,6 +13,7 @@ import org.apache.lucene.search.similarities.Similarity;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.NIOFSDirectory;
 import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.Counter;
 import org.apache.lucene.util.NumericUtils;
 import org.apache.lucene.util.automaton.Automaton;
 import org.apache.lucene.util.automaton.LevenshteinAutomata;
@@ -1610,6 +1611,229 @@ public class GoldenSearch {
     return sb.append('}').toString();
   }
 
+  static class GoldenQR extends QueryRescorer {
+    GoldenQR(Query q) { super(q); }
+    @Override
+    protected float combine(float fp, boolean m, float sp) {
+      return (fp * 0.5f) + (m ? sp * 3f : -1f);
+    }
+  }
+
+  static String collDump(Directory dir) throws Exception {
+    if (!DirectoryReader.indexExists(dir)) return "{}";
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    try (DirectoryReader r = DirectoryReader.open(dir)) {
+      java.util.Map<String, DocValuesType> dvs = new java.util.TreeMap<>();
+      java.util.Set<String> bad = new java.util.HashSet<>();
+      for (LeafReaderContext ctx : r.leaves()) {
+        for (FieldInfo fi : ctx.reader().getFieldInfos()) {
+          if (fi.getDocValuesType() == DocValuesType.NONE) continue;
+          DocValuesType old = dvs.put(fi.name, fi.getDocValuesType());
+          if (old != null && old != fi.getDocValuesType()) bad.add(fi.name);
+        }
+      }
+      for (String b : bad) dvs.remove(b);
+      String numField = null, setField = null;
+      for (java.util.Map.Entry<String, DocValuesType> e : dvs.entrySet()) {
+        if (numField == null && e.getValue() == DocValuesType.NUMERIC) numField = e.getKey();
+        if (setField == null && e.getValue() == DocValuesType.SORTED_SET) setField = e.getKey();
+      }
+      String textField = null;
+      for (String f : MultiFields.getFields(r)) { textField = f; break; }
+      Similarity[] sims = {new DefaultSimilarity(), new BM25Similarity()};
+      String[] simNames = {"default", "bm25"};
+      for (int si = 0; si < sims.length; si++) {
+        final IndexSearcher s = new IndexSearcher(r);
+        s.setSimilarity(sims[si]);
+        final java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        out.put("similarity", sims[si].toString());
+        List<Query> queries = new ArrayList<>();
+        queries.add(new MatchAllDocsQuery());
+        List<Term> ts = new ArrayList<>();
+        if (textField != null) {
+          ts = pickTerms(r, textField);
+          if (!ts.isEmpty()) queries.add(new TermQuery(ts.get(ts.size() / 2)));
+          if (ts.size() >= 2) queries.add(bq(0, false, 1f, BooleanClause.Occur.SHOULD, new TermQuery(ts.get(0)), BooleanClause.Occur.SHOULD, new TermQuery(ts.get(ts.size() - 1))));
+        }
+        Query zero = new ConstantScoreQuery(queries.get(queries.size() - 1));
+        zero.setBoost(0f);
+        queries.add(zero);
+        int qi = 0;
+        for (final Query q : queries) {
+          final String Q = "q" + (qi++) + ":";
+          out.put(Q + "multi", tryOp(() -> {
+            TopScoreDocCollector a = TopScoreDocCollector.create(5);
+            TotalHitCountCollector b = new TotalHitCountCollector();
+            TopScoreDocCollector c = TopScoreDocCollector.create(3);
+            Collector m = MultiCollector.wrap(a, null, b, c);
+            s.search(q, m);
+            return hits(a.topDocs()) + " count=" + b.getTotalHits() + " c=" + hits(c.topDocs()) + " needs=" + m.needsScores() + " same=" + (MultiCollector.wrap(null, b) == b) + " " + (MultiCollector.wrap(b, null) == b);
+          }));
+          out.put(Q + "multiNoScore", tryOp(() -> {
+            TotalHitCountCollector b = new TotalHitCountCollector();
+            TotalHitCountCollector c = new TotalHitCountCollector();
+            Collector m = MultiCollector.wrap(java.util.Arrays.asList(b, c));
+            s.search(q, m);
+            return b.getTotalHits() + " " + c.getTotalHits() + " needs=" + m.needsScores();
+          }));
+          out.put(Q + "multiNone", tryOp(() -> "" + MultiCollector.wrap((Collector) null, null)));
+          out.put(Q + "positive", tryOp(() -> {
+            TopScoreDocCollector a = TopScoreDocCollector.create(10);
+            PositiveScoresOnlyCollector p = new PositiveScoresOnlyCollector(a);
+            s.search(q, p);
+            return hits(a.topDocs()) + " needs=" + p.needsScores();
+          }));
+          for (final boolean cs : new boolean[] {true, false}) {
+            out.put(Q + "cache" + cs, tryOp(() -> {
+              TopScoreDocCollector a = TopScoreDocCollector.create(5);
+              CachingCollector cc = CachingCollector.create(a, cs, 50.0);
+              s.search(q, cc);
+              String res = hits(a.topDocs()) + " cached=" + cc.isCached();
+              if (cs) {
+                TopScoreDocCollector b = TopScoreDocCollector.create(4);
+                cc.replay(b);
+                res += " replay=" + hits(b.topDocs());
+              }
+              TotalHitCountCollector t = new TotalHitCountCollector();
+              if (!cs) {
+                cc.replay(t);
+                res += " replayCount=" + t.getTotalHits();
+              }
+              return res;
+            }));
+            out.put(Q + "cacheSmall" + cs, tryOp(() -> {
+              TotalHitCountCollector a = new TotalHitCountCollector();
+              CachingCollector cc = CachingCollector.create(a, cs, 3);
+              s.search(q, cc);
+              String res = "count=" + a.getTotalHits() + " cached=" + cc.isCached();
+              TotalHitCountCollector t = new TotalHitCountCollector();
+              cc.replay(t);
+              return res + " replayCount=" + t.getTotalHits();
+            }));
+            out.put(Q + "cacheStandalone" + cs, tryOp(() -> {
+              CachingCollector cc = CachingCollector.create(cs, 10.0);
+              s.search(q, cc);
+              TopScoreDocCollector b = TopScoreDocCollector.create(4);
+              TotalHitCountCollector t = new TotalHitCountCollector();
+              cc.replay(cs ? b : t);
+              return "cached=" + cc.isCached() + " " + (cs ? hits(b.topDocs()) : "" + t.getTotalHits());
+            }));
+          }
+          out.put(Q + "timeLimit", tryOp(() -> {
+            StringBuilder res = new StringBuilder();
+            for (int greedy = 0; greedy < 2; greedy++) {
+              final Counter clock = Counter.newCounter();
+              final int[] n = {0};
+              Collector inner = new SimpleCollector() {
+                @Override public void collect(int doc) { n[0]++; clock.addAndGet(1); }
+                @Override public boolean needsScores() { return false; }
+              };
+              TimeLimitingCollector tl = new TimeLimitingCollector(inner, clock, 3);
+              tl.setGreedy(greedy == 1);
+              try {
+                s.search(q, tl);
+                res.append("done n=").append(n[0]);
+              } catch (TimeLimitingCollector.TimeExceededException e) {
+                res.append("exceeded n=").append(n[0]).append(" allowed=").append(e.getTimeAllowed()).append(" elapsed=").append(e.getTimeElapsed()).append(" last=").append(e.getLastDocCollected()).append(" msg=").append(e.getMessage());
+              }
+              res.append(" greedy=").append(tl.isGreedy()).append(';');
+            }
+            return res.toString();
+          }));
+          // rescorers: first pass
+          final TopDocs td = s.search(q, 20);
+          if (td.scoreDocs.length > 0) {
+            final Query r2 = ts.isEmpty() ? new MatchAllDocsQuery() : new TermQuery(ts.get(0));
+            out.put(Q + "qrescore", tryOp(() -> hits(QueryRescorer.rescore(s, td, r2, 2.0, 5))));
+            out.put(Q + "qrescoreAll", tryOp(() -> hits(QueryRescorer.rescore(s, td, r2, 0.1, 100))));
+            out.put(Q + "qrescoreCustom", tryOp(() -> {
+              GoldenQR qr = new GoldenQR(r2);
+              TopDocs rd = qr.rescore(s, td, 7);
+              ScoreDoc top = td.scoreDocs[td.scoreDocs.length - 1];
+              Explanation fe = s.explain(q, top.doc);
+              return hits(rd) + "\n" + qr.explain(s, fe, top.doc) + "\n" + qr.explain(s, fe, 0);
+            }));
+            final Sort[] sorts = numField != null
+              ? new Sort[] {new Sort(new SortField(numField, SortField.Type.LONG, true)), new Sort(SortField.FIELD_SCORE, new SortField(numField, SortField.Type.LONG)), Sort.INDEXORDER}
+              : new Sort[] {Sort.INDEXORDER, new Sort(new SortField(null, SortField.Type.DOC, true)), Sort.RELEVANCE};
+            for (int i = 0; i < sorts.length; i++) {
+              final Sort so = sorts[i];
+              out.put(Q + "sortRescore" + i, tryOp(() -> {
+                SortRescorer sr = new SortRescorer(so);
+                TopDocs rd = sr.rescore(s, td, 6);
+                ScoreDoc top = td.scoreDocs[td.scoreDocs.length - 1];
+                Explanation fe = s.explain(q, top.doc);
+                return fhits(rd) + "\n" + sr.explain(s, fe, top.doc);
+              }));
+            }
+          }
+        }
+        // NGramPhraseQuery
+        if (textField != null) {
+          List<List<Term>> rs = runs(r, textField);
+          int ri = 0;
+          for (List<Term> ru : rs) {
+            if (ri >= 3) break;
+            for (int n : new int[] {1, 2, 3}) {
+              for (int slop : new int[] {0, 1}) {
+                for (int len : new int[] {2, 3, 4}) {
+                  if (ru.size() < len) continue;
+                  NGramPhraseQuery nq = new NGramPhraseQuery(n);
+                  nq.setSlop(slop);
+                  for (int i = 0; i < len; i++) nq.add(ru.get(i));
+                  String K = "ngram" + (ri) + ":n" + n + "s" + slop + "l" + len;
+                  out.put(K + " rewrite", tryOp(() -> nq.rewrite(r).toString() + " " + nq.rewrite(r).getClass().getSimpleName()));
+                  runQuery(s, K, nq, out);
+                }
+              }
+            }
+            NGramPhraseQuery gap = new NGramPhraseQuery(2);
+            gap.add(ru.get(0), 0);
+            gap.add(ru.get(1), 2);
+            gap.add(ru.get(2), 3);
+            runQuery(s, "ngram" + ri + ":gap", gap, out);
+            NGramPhraseQuery b2 = new NGramPhraseQuery(2);
+            b2.add(ru.get(0)); b2.add(ru.get(1)); b2.add(ru.get(2));
+            b2.setBoost(3f);
+            NGramPhraseQuery b3 = new NGramPhraseQuery(2);
+            b3.add(ru.get(0)); b3.add(ru.get(1)); b3.add(ru.get(2));
+            b3.setBoost(3f);
+            NGramPhraseQuery b4 = new NGramPhraseQuery(3);
+            b4.add(ru.get(0)); b4.add(ru.get(1)); b4.add(ru.get(2));
+            b4.setBoost(3f);
+            out.put("ngram" + ri + ":eq", "" + b2.equals(b3) + b2.equals(b4) + b2.equals(new PhraseQuery()));
+            ri++;
+          }
+        }
+        // DocTermOrdsRewriteMethod
+        if (setField != null) {
+          BytesRef[] sv = strVals(r, setField);
+          if (sv != null) {
+            PrefixQuery pq = new PrefixQuery(new Term(setField, new BytesRef(sv[1].bytes, sv[1].offset, Math.min(1, sv[1].length))));
+            pq.setRewriteMethod(new DocTermOrdsRewriteMethod());
+            runQuery(s, "dtor:prefix", pq, out);
+            TermRangeQuery trq = new TermRangeQuery(setField, sv[0], sv[2], true, false);
+            trq.setRewriteMethod(new DocTermOrdsRewriteMethod());
+            runQuery(s, "dtor:range", trq, out);
+            out.put("dtor:eq", "" + new DocTermOrdsRewriteMethod().equals(new DocTermOrdsRewriteMethod()) + new DocTermOrdsRewriteMethod().equals(new DocValuesRewriteMethod()) + new DocTermOrdsRewriteMethod().hashCode());
+          }
+        }
+        if (!first) sb.append(',');
+        first = false;
+        sb.append(GoldenSegments.js(simNames[si])).append(":{");
+        boolean f2 = true;
+        for (java.util.Map.Entry<String, String> e : out.entrySet()) {
+          if (!f2) sb.append(',');
+          f2 = false;
+          sb.append(GoldenSegments.js(e.getKey())).append(':').append(GoldenSegments.js(sh(e.getValue())));
+        }
+        sb.append('}');
+      }
+    }
+    return sb.append('}').toString();
+  }
+
   public static void main(String[] args) throws Exception {
     StringBuilder sb = new StringBuilder("{");
     for (int i = 1; i < args.length; i++) {
@@ -1617,7 +1841,7 @@ public class GoldenSearch {
       if (i > 1) sb.append(',');
       sb.append(GoldenSegments.js(p.getFileName().toString())).append(':');
       try (Directory dir = new NIOFSDirectory(p)) {
-        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : args[0].equals("numeric") ? numericDump(dir) : args[0].equals("sort") ? sortDump(dir) : args[0].equals("sortmv") ? sortmvDump(dir) : args[0].equals("mphrase") ? mphraseDump(dir) : args[0].equals("spans") ? spansDump(dir) : args[0].equals("dismax") ? dismaxDump(dir) : args[0].equals("dvq") ? dvqDump(dir) : args[0].equals("filter") ? filterDump(dir) : searchDump(dir));
+        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : args[0].equals("numeric") ? numericDump(dir) : args[0].equals("sort") ? sortDump(dir) : args[0].equals("sortmv") ? sortmvDump(dir) : args[0].equals("mphrase") ? mphraseDump(dir) : args[0].equals("spans") ? spansDump(dir) : args[0].equals("dismax") ? dismaxDump(dir) : args[0].equals("dvq") ? dvqDump(dir) : args[0].equals("filter") ? filterDump(dir) : args[0].equals("coll") ? collDump(dir) : searchDump(dir));
       } catch (Throwable t) {
         sb.append("{\"error\":").append(GoldenSegments.js(ex(t))).append('}');
       }

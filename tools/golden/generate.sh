@@ -248,3 +248,5 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch dvq
 echo "wrote $ROOT/test/golden/search-dvq.json.gz"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch filter "$IDX"/* | gzip -9 > "$ROOT/test/golden/search-filter.json.gz"
 echo "wrote $ROOT/test/golden/search-filter.json.gz"
+java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch coll "$IDX"/* | gzip -9 > "$ROOT/test/golden/search-coll.json.gz"
+echo "wrote $ROOT/test/golden/search-coll.json.gz"
