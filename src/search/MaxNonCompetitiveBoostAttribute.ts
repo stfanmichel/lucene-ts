@@ -45,6 +45,12 @@ export class MaxNonCompetitiveBoostAttribute extends AttributeImpl {
     return this.competitiveTerm;
   }
 
+  copyTo(target: AttributeImpl): void {
+    const t = target as MaxNonCompetitiveBoostAttribute;
+    t.setMaxNonCompetitiveBoost(this.maxNonCompetitiveBoost);
+    t.setCompetitiveTerm(this.competitiveTerm);
+  }
+
   clear(): void {
     this.maxNonCompetitiveBoost = Number.NEGATIVE_INFINITY;
     this.competitiveTerm = null;

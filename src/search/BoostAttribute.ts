@@ -36,4 +36,8 @@ export class BoostAttribute extends AttributeImpl {
   clear(): void {
     this.boost = 1.0;
   }
+
+  copyTo(target: AttributeImpl): void {
+    (target as BoostAttribute).setBoost(this.boost);
+  }
 }

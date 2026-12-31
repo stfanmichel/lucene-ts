@@ -250,3 +250,7 @@ java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch fil
 echo "wrote $ROOT/test/golden/search-filter.json.gz"
 java -ea:org.apache.lucene... -cp "$CP" org.apache.lucene.index.GoldenSearch coll "$IDX"/* | gzip -9 > "$ROOT/test/golden/search-coll.json.gz"
 echo "wrote $ROOT/test/golden/search-coll.json.gz"
+
+# analysis layer (StandardAnalyzer / StopAnalyzer / SimpleAnalyzer / WhitespaceAnalyzer / KeywordAnalyzer token dumps; CharArraySet/Map): needs analysis-common on the classpath
+java -ea:org.apache.lucene... -cp "$CP:${LUCENE_SRC:-/home/claude/lucene-src/lucene-5.2.1}/analysis/common/src/resources" org.apache.lucene.analysis.GoldenAnalysis "$ROOT/test/fixtures/analysis-texts.b64" | gzip -9 > "$ROOT/test/golden/analysis.json.gz"
+echo "wrote $ROOT/test/golden/analysis.json.gz"

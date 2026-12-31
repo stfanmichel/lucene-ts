@@ -48,6 +48,12 @@ export class LevenshteinAutomataAttribute extends AttributeImpl {
   clear(): void {
     this.automata_.length = 0;
   }
+
+  copyTo(target: AttributeImpl): void {
+    const targetAutomata = (target as LevenshteinAutomataAttribute).automata();
+    targetAutomata.length = 0;
+    targetAutomata.push(...this.automata_);
+  }
 }
 
 /**
