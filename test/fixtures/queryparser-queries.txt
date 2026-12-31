@@ -1,0 +1,227 @@
+hello
+hello world
+Hello WORLD
++foo -bar baz
+foo AND bar
+foo OR bar
+foo && bar
+foo || bar
+NOT foo
+foo NOT bar
+!foo bar
+-foo
++foo
+a AND b OR c
+a OR b AND c
+a AND b AND c
+a OR b OR c
+(a b) c
+(a OR b) AND (c OR d)
+((a))
+(a (b (c d)))
+a AND (b OR NOT c)
+foo^2
+foo^0.5 bar^3
+(foo bar)^2
+"foo bar"^2
+"foo bar"
+"foo bar"~2
+"foo bar"~0
+"foo bar"~2.7
+"foo bar baz"~10^2
+"the quick brown fox"
+"the"
+the
+the AND quick
+"a b" "c d"
+title:foo
+title:foo body:bar
+title:(foo bar)
+title:(+foo -bar)
+title:"foo bar"
+title:foo^3
+title:[a TO z]
+title:{a TO z}
+title:[a TO z}
+title:{a TO z]
+[a TO z]
+[a z]
+{a z}
+[a TO *]
+[* TO z]
+[* TO *]
+["a b" TO "c d"]
+[a TO z]^2
+title:[1 TO 5]
+price:[10 TO 20] AND foo
+date:[1/1/2000 TO 12/31/2000]
+date:{1/1/2000 TO 12/31/2000}
+date:[1/1/00 TO 12/31/99]
+date:[1/2/2000 TO foo]
+foo*
+Foo*
+foo?
+fo?bar
+*foo
+?foo
+f*o
+foo*bar*
+*
+*:*
+title:*
+title:foo*
+title:f?o
+foo~
+foo~1
+foo~2
+foo~0.5
+foo~0.8
+foo~0.0
+foo~1.5
+foo~3
+Foo~
+foo~^2
+foo^2~
+foo~0.5^3
+"foo"~
+/foo.*/
+/foo[0-9]+/
+title:/foo.*bar/
+/Foo.*/
+/a\/b/
+foo\:bar
+foo\ bar
+foo\+bar
+foo\-bar
+foo\\bar
+foo\*
+foo\?
+\*foo
+\u0041bc
+\u00e9t\u00e9
+caf\u00e9
+foo\u00
+foo\
+foo\u12
+foo\uZZZZ
+\(foo\)
+\"foo\"
+foo"bar
+"foo
+"foo bar
+(foo
+foo)
+foo bar)
+((foo)
+foo^
+foo^abc
+foo^-1
+^foo
+~foo
+:foo
+foo:
+foo::bar
+title:
+title:AND
+AND
+OR
+NOT
+AND foo
+foo AND
+foo AND AND bar
++
+-
++-foo
+--foo
+++foo
++ foo
+- foo
+!
+!!foo
+&
+|
+foo & bar
+foo | bar
+foo&bar
+foo|bar
+a-b
+a-b-c
+foo-bar baz
+foo.bar
+foo_bar
+foo@bar.com
+http://www.example.com/path
+12345
+3.14
+1e5
+-12
++12
+0x10
+.5
+5.
+a1b2
+a,b
+a;b
+foo's
+O'Neil
+rock'n'roll
+É
+éé
+ÀÉÎ foo
+日本語
+日本語 テキスト
+한국어
+Привет мир
+Ελληνικά
+a\u0020b
+ foo 
+   
+foo   bar
+foo	bar
+"  "
+""
+"*"
+"foo*"
+"foo~"
+"foo:bar"
+"foo AND bar"
+"foo\"bar"
+"foo\\bar"
+"foo\u0041"
+""foo""
+''foo''
+foo OR
+foo OR OR bar
+foo AND NOT
+NOT NOT foo
+-(foo bar)
++(foo bar) baz
+-title:foo
++title:foo -body:bar
+title:foo AND body:bar OR baz
+(title:foo OR title:bar) AND NOT body:baz
+title:"quick fox"~3 AND (a OR b)^2
+stop the words a an and
+the OR a
+"the a"
+a b c d
++a +b
+-a -b
++the +quick
+*:foo
+*:*^2
+*foo*
+foo*^2
+foo?^2
+fo*^2 AND bar~
+[a TO z] AND [b TO y]
+title:[a TO z] body:{a TO z}
+x:y:z
+x:(y:z)
+x:(y z):w
+( )
+()
+(())
+(*)
+(foo*)
+foo\

@@ -254,3 +254,5 @@ echo "wrote $ROOT/test/golden/search-coll.json.gz"
 # analysis layer (StandardAnalyzer / StopAnalyzer / SimpleAnalyzer / WhitespaceAnalyzer / KeywordAnalyzer token dumps; CharArraySet/Map): needs analysis-common on the classpath
 java -ea:org.apache.lucene... -cp "$CP:${LUCENE_SRC:-/home/claude/lucene-src/lucene-5.2.1}/analysis/common/src/resources" org.apache.lucene.analysis.GoldenAnalysis "$ROOT/test/fixtures/analysis-texts.b64" | gzip -9 > "$ROOT/test/golden/analysis.json.gz"
 echo "wrote $ROOT/test/golden/analysis.json.gz"
+java -ea:org.apache.lucene... -cp "$CP:${LUCENE_SRC:-/home/claude/lucene-src/lucene-5.2.1}/analysis/common/src/resources" org.apache.lucene.queryparser.GoldenQP "$ROOT/test/fixtures/queryparser-queries.txt" | gzip -9 > "$ROOT/test/golden/queryparser.json.gz"
+echo "wrote $ROOT/test/golden/queryparser.json.gz"
