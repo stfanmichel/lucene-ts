@@ -256,3 +256,5 @@ java -ea:org.apache.lucene... -cp "$CP:${LUCENE_SRC:-/home/claude/lucene-src/luc
 echo "wrote $ROOT/test/golden/analysis.json.gz"
 java -ea:org.apache.lucene... -cp "$CP:${LUCENE_SRC:-/home/claude/lucene-src/lucene-5.2.1}/analysis/common/src/resources" org.apache.lucene.queryparser.GoldenQP "$ROOT/test/fixtures/queryparser-queries.txt" | gzip -9 > "$ROOT/test/golden/queryparser.json.gz"
 echo "wrote $ROOT/test/golden/queryparser.json.gz"
+java -ea:org.apache.lucene... -cp "$CP:${LUCENE_SRC:-/home/claude/lucene-src/lucene-5.2.1}/analysis/common/src/resources" org.apache.lucene.index.GoldenSearch qp "$IDX"/* | gzip -9 > "$ROOT/test/golden/search-qp.json.gz"
+echo "wrote $ROOT/test/golden/search-qp.json.gz"

@@ -102,6 +102,55 @@ public class GoldenSearch {
     return picked;
   }
 
+
+  /** query parser end to end: text -> Query -> search on every index */
+  static String qpDump(Directory dir) throws Exception {
+    if (!DirectoryReader.indexExists(dir)) return "{}";
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    try (DirectoryReader r = DirectoryReader.open(dir)) {
+      IndexSearcher s = new IndexSearcher(r);
+      java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+      List<String> fields = new ArrayList<>();
+      for (String f : MultiFields.getFields(r)) fields.add(f);
+      int nf = 0;
+      for (String f : fields) {
+        if (nf++ >= 3) break;
+        List<Term> pt = pickTerms(r, f);
+        if (pt.isEmpty()) continue;
+        org.apache.lucene.queryparser.classic.QueryParser kp = new org.apache.lucene.queryparser.classic.QueryParser(f, new org.apache.lucene.analysis.core.KeywordAnalyzer());
+        org.apache.lucene.queryparser.classic.QueryParser sp = new org.apache.lucene.queryparser.classic.QueryParser(f, new org.apache.lucene.analysis.standard.StandardAnalyzer());
+        String t0 = org.apache.lucene.queryparser.classic.QueryParser.escape(pt.get(0).text());
+        String t1 = org.apache.lucene.queryparser.classic.QueryParser.escape(pt.get(pt.size() > 1 ? 1 : 0).text());
+        String t2 = org.apache.lucene.queryparser.classic.QueryParser.escape(pt.get(pt.size() - 1).text());
+        String raw0 = pt.get(0).text();
+        String pre = org.apache.lucene.queryparser.classic.QueryParser.escape(raw0.substring(0, Math.min(2, raw0.length())));
+        String[] qs = {
+          t0, "+" + t0 + " -" + t1, t0 + " " + t1 + " " + t2, t0 + " AND " + t1, "\"" + t0 + " " + t1 + "\"", "\"" + t0 + " " + t1 + "\"~3",
+          pre + "*", pre + "?*", t0 + "~", t0 + "~1", "[" + t0 + " TO " + t2 + "]", "{" + t0 + " TO " + t2 + "}", "[* TO " + t1 + "]",
+          "(" + t0 + " OR " + t1 + ")^2 " + t2, f + ":" + t0 + "^3", "-" + t0 + " " + t1, "*:*", f + ":*", "/" + pre + ".*/",
+          "the quick brown fox", "NOT the", "foo bar baz AND qux",
+        };
+        for (int i = 0; i < qs.length; i++) {
+          final String q = qs[i];
+          out.put(f + " #" + i + " kw parse", tryOp(() -> { Query pq = kp.parse(q); return pq.getClass().getSimpleName() + "|" + pq.toString(f); }));
+          out.put(f + " #" + i + " std parse", tryOp(() -> { Query pq = sp.parse(q); return pq.getClass().getSimpleName() + "|" + pq.toString(f); }));
+          try { runQuery(s, f + " #" + i + " kw", kp.parse(q), out); } catch (Throwable t) { out.put(f + " #" + i + " kw run", "EX:" + ex(t)); }
+          try { runQuery(s, f + " #" + i + " std", sp.parse(q), out); } catch (Throwable t) { out.put(f + " #" + i + " std run", "EX:" + ex(t)); }
+        }
+      }
+      sb.append(GoldenSegments.js("default")).append(":{");
+      boolean f2 = true;
+      for (java.util.Map.Entry<String, String> e : out.entrySet()) {
+        if (!f2) sb.append(',');
+        f2 = false;
+        sb.append(GoldenSegments.js(e.getKey())).append(':').append(GoldenSegments.js(sh(e.getValue())));
+      }
+      sb.append('}');
+    }
+    return sb.append('}').toString();
+  }
+
   static String searchDump(Directory dir) throws Exception {
     if (!DirectoryReader.indexExists(dir)) return "{}";
     StringBuilder sb = new StringBuilder("{");
@@ -1841,7 +1890,7 @@ public class GoldenSearch {
       if (i > 1) sb.append(',');
       sb.append(GoldenSegments.js(p.getFileName().toString())).append(':');
       try (Directory dir = new NIOFSDirectory(p)) {
-        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : args[0].equals("numeric") ? numericDump(dir) : args[0].equals("sort") ? sortDump(dir) : args[0].equals("sortmv") ? sortmvDump(dir) : args[0].equals("mphrase") ? mphraseDump(dir) : args[0].equals("spans") ? spansDump(dir) : args[0].equals("dismax") ? dismaxDump(dir) : args[0].equals("dvq") ? dvqDump(dir) : args[0].equals("filter") ? filterDump(dir) : args[0].equals("coll") ? collDump(dir) : searchDump(dir));
+        sb.append(args[0].equals("bool") ? boolDump(dir) : args[0].equals("phrase") ? phraseDump(dir) : args[0].equals("multi") ? multiDump(dir) : args[0].equals("numeric") ? numericDump(dir) : args[0].equals("sort") ? sortDump(dir) : args[0].equals("sortmv") ? sortmvDump(dir) : args[0].equals("mphrase") ? mphraseDump(dir) : args[0].equals("spans") ? spansDump(dir) : args[0].equals("dismax") ? dismaxDump(dir) : args[0].equals("dvq") ? dvqDump(dir) : args[0].equals("filter") ? filterDump(dir) : args[0].equals("coll") ? collDump(dir) : args[0].equals("qp") ? qpDump(dir) : searchDump(dir));
       } catch (Throwable t) {
         sb.append("{\"error\":").append(GoldenSegments.js(ex(t))).append('}');
       }

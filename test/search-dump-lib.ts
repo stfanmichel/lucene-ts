@@ -1,4 +1,7 @@
 /** TypeScript counterpart of tools/golden/.../GoldenSearch.java: the same queries run through the TS IndexSearcher. */
+import { QueryParser } from "../src/queryparser/classic/QueryParser.js";
+import { KeywordAnalyzer } from "../src/analysis/core/KeywordAnalyzer.js";
+import { StandardAnalyzer } from "../src/analysis/standard/StandardAnalyzer.js";
 import { DirectoryReader } from "../src/index/DirectoryReader.js";
 import type { IndexReader } from "../src/index/IndexReader.js";
 import { MultiFields } from "../src/index/MultiFields.js";
@@ -1985,6 +1988,47 @@ export function collDump(dir: Directory): Record<string, Record<string, string>>
       }
       res[simNames[si]!] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
     }
+  } finally {
+    r.close();
+  }
+  return res;
+}
+
+/** query parser end to end (mirror of GoldenSearch.qpDump): text -> Query -> search on every index */
+export function qpSearchDump(dir: Directory): Record<string, Record<string, string>> {
+  if (!DirectoryReader.indexExists(dir)) return {};
+  const res: Record<string, Record<string, string>> = {};
+  const r = DirectoryReader.open(dir);
+  try {
+    const s = new IndexSearcher(r);
+    const out = new Map<string, string>();
+    let nf = 0;
+    for (const f of MultiFields.getFields(r)) {
+      if (nf++ >= 3) break;
+      const pt = pickTerms(r, f);
+      if (pt.length === 0) continue;
+      const kp = new QueryParser(f, new KeywordAnalyzer());
+      const sp = new QueryParser(f, new StandardAnalyzer());
+      const t0 = QueryParser.escape(pt[0]!.text());
+      const t1 = QueryParser.escape(pt[pt.length > 1 ? 1 : 0]!.text());
+      const t2 = QueryParser.escape(pt[pt.length - 1]!.text());
+      const raw0 = pt[0]!.text();
+      const pre = QueryParser.escape(raw0.substring(0, Math.min(2, raw0.length)));
+      const qs = [
+        t0, "+" + t0 + " -" + t1, t0 + " " + t1 + " " + t2, t0 + " AND " + t1, '"' + t0 + " " + t1 + '"', '"' + t0 + " " + t1 + '"~3',
+        pre + "*", pre + "?*", t0 + "~", t0 + "~1", "[" + t0 + " TO " + t2 + "]", "{" + t0 + " TO " + t2 + "}", "[* TO " + t1 + "]",
+        "(" + t0 + " OR " + t1 + ")^2 " + t2, f + ":" + t0 + "^3", "-" + t0 + " " + t1, "*:*", f + ":*", "/" + pre + ".*/",
+        "the quick brown fox", "NOT the", "foo bar baz AND qux",
+      ];
+      for (let i = 0; i < qs.length; i++) {
+        const q = qs[i]!;
+        out.set(f + " #" + i + " kw parse", tryOp(() => { const pq = kp.parse(q); return pq.constructor.name + "|" + pq.toString(f); }));
+        out.set(f + " #" + i + " std parse", tryOp(() => { const pq = sp.parse(q); return pq.constructor.name + "|" + pq.toString(f); }));
+        try { runQuery(s, f + " #" + i + " kw", kp.parse(q), out); } catch (t) { out.set(f + " #" + i + " kw run", "EX:" + ex(t)); }
+        try { runQuery(s, f + " #" + i + " std", sp.parse(q), out); } catch (t) { out.set(f + " #" + i + " std run", "EX:" + ex(t)); }
+      }
+    }
+    res["default"] = Object.fromEntries([...out].map(([k, v]) => [k, sh(v)]));
   } finally {
     r.close();
   }
