@@ -16,8 +16,10 @@
  */
 
 // Port of org.apache.lucene.document.TextField (Lucene 5.2.1).
-// The Reader and TokenStream constructors need the analysis package (milestone M7).
+// Deviation: the Reader / TokenStream constructors are folded into the single constructor (value: string | Reader | TokenStream, store?).
 
+import type { TokenStream } from "../analysis/TokenStream.js";
+import type { Reader } from "../io/Reader.js";
 import { IndexOptions } from "../index/IndexOptions.js";
 import { Field, FieldStore } from "./Field.js";
 import { FieldType } from "./FieldType.js";
@@ -41,8 +43,10 @@ export class TextField extends Field {
     TextField.TYPE_STORED.freeze();
   }
 
-  /** Creates a new TextField with String value. */
-  constructor(name: string, value: string, store: FieldStore) {
+  /** Creates a new un-stored TextField with Reader value, or with a TokenStream value, or a TextField with String value. */
+  constructor(name: string, value: Reader | TokenStream);
+  constructor(name: string, value: string, store: FieldStore);
+  constructor(name: string, value: string | Reader | TokenStream, store?: FieldStore) {
     super(name, value, store === FieldStore.YES ? TextField.TYPE_STORED : TextField.TYPE_NOT_STORED);
   }
 }

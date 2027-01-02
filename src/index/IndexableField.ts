@@ -17,9 +17,10 @@
 
 // Port of org.apache.lucene.index.IndexableField (Lucene 5.2.1).
 //
-// Deviation: java.io.Reader and the analysis types (Analyzer, TokenStream) are not ported yet (milestone M7);
-// readerValue() and tokenStream() are typed with `unknown`.
 
+import type { Analyzer } from "../analysis/Analyzer.js";
+import type { TokenStream } from "../analysis/TokenStream.js";
+import type { Reader } from "../io/Reader.js";
 import type { BytesRef } from "../util/BytesRef.js";
 import type { JavaNumber } from "../util/JavaNumber.js";
 import type { IndexableFieldType } from "./IndexableFieldType.js";
@@ -44,12 +45,12 @@ export interface IndexableField {
   /** Non-null if this field has a string value */
   stringValue(): string | null;
 
-  /** Non-null if this field has a Reader value (java.io.Reader: not ported yet) */
-  readerValue(): unknown | null;
+  /** Non-null if this field has a Reader value */
+  readerValue(): Reader | null;
 
   /** Non-null if this field has a numeric value (a boxed java.lang.Number, see util/JavaNumber.ts). */
   numericValue(): JavaNumber | null;
 
-  /** Creates the TokenStream used for indexing this field (analysis is not ported yet: M7). */
-  tokenStream(analyzer: unknown, reuse: unknown): unknown;
+  /** Creates the TokenStream used for indexing this field . */
+  tokenStream(analyzer: Analyzer, reuse: TokenStream | null): TokenStream | null;
 }

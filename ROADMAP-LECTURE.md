@@ -97,3 +97,8 @@ le cœur : lire d'abord économise environ la moitié. `util.packed` (8 700 lign
 ## Hors périmètre pour l'instant
 Écriture d'index (IndexWriter, DocumentsWriter, merges, codecs en écriture), NRT, snapshots, `CheckIndex`, `IndexUpgrader`,
 Lucene 3.x (non lisible par 5.2.1), modules (facet, grouping, highlighter, queryparser flexible/surround/xml…).
+
+## M8 — Analyzer wrappers, Token, NumericTokenStream, Field wiring (DONE)
+- `AnalyzerWrapper`, `DelegatingAnalyzerWrapper`, `Token`, `NumericTokenStream` (+ `NumericTermAttribute`).
+- `Field`: Reader / TokenStream constructors, `readerValue`, `tokenStreamValue`, `setReaderValue`, `setTokenStream` and a working `tokenStream(analyzer, reuse)`
+  (numeric, String, binary, Reader, pre-analysed); `IndexableField`/`TextField` typed accordingly. Output validated against Java 5.2.1 (`test/field-tokenstream.test.ts`).

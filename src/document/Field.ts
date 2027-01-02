@@ -18,19 +18,30 @@
 // Port of org.apache.lucene.document.Field (Lucene 5.2.1) -- everything except analysis.
 //
 // Deviations:
-//  - Not ported until analysis exists (milestone M7): the Reader and TokenStream constructors/setters
-//    (setReaderValue, setTokenStream, tokenStreamValue) and the working tokenStream(); tokenStream() throws
-//    UnsupportedOperationException. The deprecated Field.Index / Field.TermVector enums are not ported.
+//  - The deprecated Field.Index / Field.TermVector enums (and their constructors) are not ported.
+//  - The protected Java field `tokenStream` is named `tokenStream_` (it clashes with the method tokenStream()).
+//  - The private nested classes StringTokenStream / BinaryTokenStream (with ByteTermAttribute) are module-level.
+//  - Field(name, Reader, type) and Field(name, TokenStream, type) are told apart from Field(name, String, type) by the runtime type.
 //  - Numeric values are boxed (JavaNumber: JInteger, JLongBox, ...) so that the runtime class is known, as in Java.
 //  - byte[] is Uint8Array; the overloads Field(name, byte[], type) / Field(name, byte[], offset, length, type) are
 //    told apart by argument count; Field(name, type) (protected) by its two arguments.
 
-import { IllegalArgumentException, UnsupportedOperationException } from "../errors.js";
+import type { Analyzer } from "../analysis/Analyzer.js";
+import { NumericTokenStream } from "../analysis/NumericTokenStream.js";
+import { TokenStream } from "../analysis/TokenStream.js";
+import { CharTermAttribute } from "../analysis/tokenattributes/CharTermAttribute.js";
+import { OffsetAttribute } from "../analysis/tokenattributes/OffsetAttribute.js";
+import { TermToBytesRefAttribute } from "../analysis/tokenattributes/TermToBytesRefAttribute.js";
+import { IllegalArgumentException, NullPointerException } from "../errors.js";
+import { Reader } from "../io/Reader.js";
+import { Attribute, type AttributeClass } from "../util/Attribute.js";
+import { AttributeFactory } from "../util/AttributeFactory.js";
+import { AttributeImpl } from "../util/AttributeImpl.js";
 import { IndexOptions } from "../index/IndexOptions.js";
 import type { IndexableField } from "../index/IndexableField.js";
 import { BytesRef } from "../util/BytesRef.js";
 import { JByte, JDoubleBox, JFloatBox, JInteger, JLongBox, JShort, JavaNumber } from "../util/JavaNumber.js";
-import { FieldType } from "./FieldType.js";
+import { FieldType, FieldTypeNumericType } from "./FieldType.js";
 
 /** Specifies whether and how a field should be stored. */
 export enum FieldStore {
@@ -40,13 +51,92 @@ export enum FieldStore {
   NO,
 }
 
-type FieldsData = string | BytesRef | JavaNumber | null;
+type FieldsData = string | BytesRef | JavaNumber | Reader | null;
 
 function simpleNameOf(o: unknown): string {
   if (typeof o === "string") return "String";
   if (o instanceof BytesRef) return "BytesRef";
   if (o instanceof JavaNumber) return o.simpleName();
+  if (o instanceof Reader) return o.constructor.name;
   return "Object";
+}
+
+/** Attribute holding the BytesRef of a non-tokenized binary field. */
+abstract class ByteTermAttribute extends TermToBytesRefAttribute {
+  abstract setBytesRef(bytes: BytesRef): void;
+}
+
+class ByteTermAttributeImpl extends AttributeImpl implements ByteTermAttribute {
+  static readonly attributeInterfaces: AttributeClass[] = [ByteTermAttribute, TermToBytesRefAttribute];
+  private bytes: BytesRef | null = null;
+  fillBytesRef(): void {}
+  getBytesRef(): BytesRef {
+    return this.bytes as BytesRef;
+  }
+  setBytesRef(bytes: BytesRef): void {
+    this.bytes = bytes;
+  }
+  clear(): void {}
+  copyTo(target: AttributeImpl): void {
+    (target as ByteTermAttributeImpl).bytes = this.bytes;
+  }
+}
+AttributeFactory.registerDefaultImpl(ByteTermAttribute, ByteTermAttributeImpl);
+
+class BinaryTokenStream extends TokenStream {
+  constructor() {
+    super();
+  }
+  private readonly bytesAtt = this.addAttribute(ByteTermAttribute);
+  private available = false;
+  setValue(value: BytesRef): void {
+    this.bytesAtt.setBytesRef(value);
+  }
+  incrementToken(): boolean {
+    if (this.available) {
+      this.clearAttributes();
+      this.available = false;
+      return true;
+    }
+    return false;
+  }
+  override reset(): void {
+    this.available = true;
+  }
+}
+
+class StringTokenStream extends TokenStream {
+  constructor() {
+    super();
+  }
+  private readonly termAttribute = this.addAttribute(CharTermAttribute);
+  private readonly offsetAttribute = this.addAttribute(OffsetAttribute);
+  private used = false;
+  private value: string | null = null;
+  setValue(value: string): void {
+    this.value = value;
+  }
+  incrementToken(): boolean {
+    if (this.used) {
+      return false;
+    }
+    this.clearAttributes();
+    this.termAttribute.append(this.value);
+    this.offsetAttribute.setOffset(0, (this.value as string).length);
+    this.used = true;
+    return true;
+  }
+  override end(): void {
+    super.end();
+    const finalOffset = (this.value as string).length;
+    this.offsetAttribute.setOffset(finalOffset, finalOffset);
+  }
+  override reset(): void {
+    this.used = false;
+  }
+  override close(): void {
+    this.value = null;
+  }
 }
 
 /**
@@ -66,18 +156,22 @@ export class Field implements IndexableField {
   /** Field's value */
   protected fieldsData: FieldsData = null;
 
+  /** Pre-analyzed tokenStream for indexed fields; this is separate from fieldsData because you are allowed to have both; eg maybe field has a String value but you customize how it's tokenized */
+  protected tokenStream_: TokenStream | null = null;
+
   /** Field's boost */
   protected boost_ = 1.0;
 
   /**
    * Field(name, type): expert, for subclasses that set fieldsData themselves.
-   * Field(name, value, type): create a field with a String or BytesRef or byte[] value.
+   * Field(name, value, type): create a field with a String or BytesRef or byte[] value, or a Reader (indexed, not stored),
+   * or a pre-analyzed TokenStream (indexed, tokenized, not stored).
    * Field(name, bytes, offset, length, type): create a stored field with binary value.
    */
   constructor(name: string, type: FieldType);
-  constructor(name: string, value: string | BytesRef | Uint8Array, type: FieldType);
+  constructor(name: string, value: string | BytesRef | Uint8Array | Reader | TokenStream, type: FieldType);
   constructor(name: string, value: Uint8Array, offset: number, length: number, type: FieldType);
-  constructor(name: string, a: FieldType | string | BytesRef | Uint8Array, b?: FieldType | number, c?: number, d?: FieldType) {
+  constructor(name: string, a: FieldType | string | BytesRef | Uint8Array | Reader | TokenStream, b?: FieldType | number, c?: number, d?: FieldType) {
     if (name === null || name === undefined) {
       throw new IllegalArgumentException("name cannot be null");
     }
@@ -97,6 +191,36 @@ export class Field implements IndexableField {
     }
     const type = b as FieldType;
     const value = a;
+    if (value instanceof Reader) {
+      // Field(name, Reader, type)
+      if (type === null || type === undefined) {
+        throw new IllegalArgumentException("type cannot be null");
+      }
+      if (type.stored()) {
+        throw new IllegalArgumentException("fields with a Reader value cannot be stored");
+      }
+      if (type.indexOptions() !== IndexOptions.NONE && !type.tokenized()) {
+        throw new IllegalArgumentException("non-tokenized fields must use String values");
+      }
+      this.name_ = name;
+      this.fieldsData = value;
+      this.type = type;
+      return;
+    }
+    if (value instanceof TokenStream) {
+      // Field(name, TokenStream, type)
+      if (type.indexOptions() === IndexOptions.NONE || !type.tokenized()) {
+        throw new IllegalArgumentException("TokenStream fields must be indexed and tokenized");
+      }
+      if (type.stored()) {
+        throw new IllegalArgumentException("TokenStream fields cannot be stored");
+      }
+      this.name_ = name;
+      this.fieldsData = null;
+      this.tokenStream_ = value;
+      this.type = type;
+      return;
+    }
     if (value === null || value === undefined) {
       throw new IllegalArgumentException(typeof value === "string" ? "value cannot be null" : "bytes cannot be null");
     }
@@ -123,9 +247,33 @@ export class Field implements IndexableField {
     return null;
   }
 
-  /** The value of the field as a Reader (not ported yet), or null. */
-  readerValue(): unknown | null {
-    return null;
+  /** The value of the field as a Reader, or null. If null, the String value or binary value is used. */
+  readerValue(): Reader | null {
+    return this.fieldsData instanceof Reader ? this.fieldsData : null;
+  }
+
+  /** The TokenStream for this field to be used when indexing, or null. */
+  tokenStreamValue(): TokenStream | null {
+    return this.tokenStream_;
+  }
+
+  /** Expert: change the value of this field. */
+  setReaderValue(value: Reader): void {
+    if (!(this.fieldsData instanceof Reader)) {
+      throw new IllegalArgumentException("cannot change value type from " + simpleNameOf(this.fieldsData) + " to Reader");
+    }
+    this.fieldsData = value;
+  }
+
+  /** Expert: sets the token stream to be used for indexing and causes isIndexed() and isTokenized() to return true. */
+  setTokenStream(tokenStream: TokenStream): void {
+    if (this.type.indexOptions() === IndexOptions.NONE || !this.type.tokenized()) {
+      throw new IllegalArgumentException("TokenStream fields must be indexed and tokenized");
+    }
+    if (this.type.numericType() !== null) {
+      throw new IllegalArgumentException("cannot set private TokenStream on numeric fields");
+    }
+    this.tokenStream_ = tokenStream;
   }
 
   /** Expert: change the value of this field. */
@@ -251,7 +399,67 @@ export class Field implements IndexableField {
     return this.type;
   }
 
-  tokenStream(_analyzer: unknown, _reuse: unknown): unknown {
-    throw new UnsupportedOperationException("Field.tokenStream needs the analysis package (milestone M7)");
+  tokenStream(analyzer: Analyzer, reuse: TokenStream | null): TokenStream | null {
+    if (this.fieldType().indexOptions() === IndexOptions.NONE) {
+      // Not indexed
+      return null;
+    }
+
+    const numericType = this.fieldType().numericType();
+    if (numericType !== null) {
+      if (!(reuse instanceof NumericTokenStream && reuse.getPrecisionStep() === this.type.numericPrecisionStep())) {
+        // lazy init the TokenStream as it is heavy to instantiate (attributes,...) if not needed (stored field loading)
+        reuse = new NumericTokenStream(this.type.numericPrecisionStep());
+      }
+      const nts = reuse as NumericTokenStream;
+      // initialize value in TokenStream
+      const val = this.fieldsData as JavaNumber;
+      switch (numericType) {
+        case FieldTypeNumericType.INT:
+          nts.setIntValue(val.intValue());
+          break;
+        case FieldTypeNumericType.LONG:
+          nts.setLongValue(val.longValue());
+          break;
+        case FieldTypeNumericType.FLOAT:
+          nts.setFloatValue(val.floatValue());
+          break;
+        case FieldTypeNumericType.DOUBLE:
+          nts.setDoubleValue(val.doubleValue());
+          break;
+        default:
+          throw new Error("Should never get here");
+      }
+      return reuse;
+    }
+
+    if (!this.fieldType().tokenized()) {
+      if (this.stringValue() !== null) {
+        if (!(reuse instanceof StringTokenStream)) {
+          // lazy init the TokenStream as it is heavy to instantiate (attributes,...) if not needed
+          reuse = new StringTokenStream();
+        }
+        (reuse as StringTokenStream).setValue(this.stringValue() as string);
+        return reuse;
+      } else if (this.binaryValue() !== null) {
+        if (!(reuse instanceof BinaryTokenStream)) {
+          reuse = new BinaryTokenStream();
+        }
+        (reuse as BinaryTokenStream).setValue(this.binaryValue() as BytesRef);
+        return reuse;
+      } else {
+        throw new IllegalArgumentException("Non-Tokenized Fields must have a String value");
+      }
+    }
+
+    if (this.tokenStream_ !== null) {
+      return this.tokenStream_;
+    } else if (this.readerValue() !== null) {
+      return analyzer.tokenStream(this.name(), this.readerValue() as Reader);
+    } else if (this.stringValue() !== null) {
+      return analyzer.tokenStream(this.name(), this.stringValue() as string);
+    }
+
+    throw new IllegalArgumentException("Field must have either TokenStream, String, Reader or Number value; got " + this);
   }
 }
