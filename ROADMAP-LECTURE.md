@@ -102,3 +102,4 @@ Lucene 3.x (non lisible par 5.2.1), modules (facet, grouping, highlighter, query
 - `AnalyzerWrapper`, `DelegatingAnalyzerWrapper`, `Token`, `NumericTokenStream` (+ `NumericTermAttribute`).
 - `Field`: Reader / TokenStream constructors, `readerValue`, `tokenStreamValue`, `setReaderValue`, `setTokenStream` and a working `tokenStream(analyzer, reuse)`
   (numeric, String, binary, Reader, pre-analysed); `IndexableField`/`TextField` typed accordingly. Output validated against Java 5.2.1 (`test/field-tokenstream.test.ts`).
+- M8b : `ReferenceManager`, `SearcherManager` (Directory / DirectoryReader; le constructeur IndexWriter reste différé), `SearcherFactory`, `SearcherLifetimeManager`, `TwoPhaseDocIdSetIterator` (test/searcher-manager.test.ts). Reste optionnel : `LRUQueryCache` / `LRUFilterCache` / `CachingWrapper*` / politiques de cache (DEFAULT_QUERY_CACHE est null en 5.2.1 : résultats inchangés sans eux).
